@@ -1407,6 +1407,9 @@ G_RESTORE = 1824
 
 def _file_dialog_set(ctx, path, timeout=15.0):
     """公用文件对话框：把路径填进文件名框并点「打开」。"""
+    # Unlike the file APIs used by CLI tests, the common dialog interprets a
+    # forward slash in its filename field as an invalid filename character.
+    path = os.path.abspath(path)
     t0 = time.time()
     while time.time() - t0 < timeout:
         for h in _boxes(ctx.main):
@@ -1508,7 +1511,7 @@ def full_roundtrip(ctx):
     """验：导出的 SQL 能原样还原回去（含建表、清空、回填、字符集）。"""
     import subprocess
 
-    dump = os.path.join(core.BUILD, "config", "backup", "regress-roundtrip.sql")
+    dump = os.path.join(core.BUILD, "config", "backup", "regress roundtrip.sql")
     before = _checksums(ctx)
     if not ctx.ok("库里有表", bool(before), "%d 张" % len(before)):
         return

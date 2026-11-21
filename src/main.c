@@ -314,16 +314,42 @@ static int wait_db(void) {
 }
 
 // --db-restore=<路径>：按配置连库，把 .sql 逐条执行后退出（供脚本/排障用）
+static int cli_has(const WCHAR *option) {
+    int argc = 0, found = 0;
+    WCHAR **argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    if (!argv) return 0;
+    size_t n = wcslen(option);
+    for (int i = 1; i < argc; i++) {
+        if (!wcsncmp(argv[i], option, n) && (!argv[i][n] || argv[i][n] == L'=')) {
+            found = 1;
+            break;
+        }
+    }
+    LocalFree(argv);
+    return found;
+}
+
+// Windows quoting belongs to argv parsing, not to the path stored in an option.
+// Return 1 for a value, 0 when absent, and -1 on conversion/length failure.
+static int cli_value(const WCHAR *prefix, char *out, int cap) {
+    int argc = 0, found = 0;
+    WCHAR **argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    if (!argv) return -1;
+    size_t n = wcslen(prefix);
+    for (int i = 1; i < argc; i++) {
+        if (wcsncmp(argv[i], prefix, n)) continue;
+        found = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, argv[i] + n,
+                                   -1, out, cap, NULL, NULL) ? 1 : -1;
+        break;
+    }
+    LocalFree(argv);
+    if (found < 0) app_err("命令行参数过长或编码无效");
+    return found;
+}
+
 static int db_restore_main(void) {
     char path[MAX_PATH] = "";
-    const WCHAR *cl = GetCommandLineW();
-    const WCHAR *at = wcsstr(cl, L"--db-restore=");
-    if (at) {
-        char tmp[MAX_PATH];
-        utf8(at + 13, tmp, sizeof(tmp));
-        str_trim(tmp);
-        snprintf(path, sizeof(path), "%s", tmp);
-    }
+    if (cli_value(L"--db-restore=", path, sizeof(path)) < 0) { app_shutdown(); return 2; }
     if (!path[0]) {
         app_log("用法：DNF_GM.exe --db-restore=<file.sql>");
         return 2;
@@ -342,12 +368,8 @@ static int db_restore_main(void) {
 
 // --pvf-nstr=id[,id...]：把脚本 IR 里的 n_string id 解析成名称（排障 / 逆向用）
 static int pvf_nstr_main(void) {
-    const WCHAR *cl = GetCommandLineW();
-    const WCHAR *at = wcsstr(cl, L"--pvf-nstr=");
-    if (!at) return 1;
     char spec[512];
-    utf8(at + 11, spec, sizeof(spec));
-    str_trim(spec);
+    if (cli_value(L"--pvf-nstr=", spec, sizeof(spec)) != 1) { app_shutdown(); return 1; }
     Pvf p;
     Err err;
     PvfProg prog = {0};
@@ -369,14 +391,9 @@ static int pvf_nstr_main(void) {
 // --pvf-list[=输出文件]：把 PVF 内部文件清单导出成文本（排障 / 数据提取用）
 static int pvf_list_main(void) {
     char out[MAX_PATH];
-    const WCHAR *cl = GetCommandLineW();
-    const WCHAR *at = wcsstr(cl, L"--pvf-list=");
-    if (at) {
-        char tmp[MAX_PATH];
-        utf8(at + 11, tmp, sizeof(tmp));
-        str_trim(tmp);
-        snprintf(out, sizeof(out), "%s", tmp);
-    } else {
+    int value = cli_value(L"--pvf-list=", out, sizeof(out));
+    if (value < 0) { app_shutdown(); return 1; }
+    if (!value) {
         art_dir("export", out, sizeof(out));
         path_join(out, sizeof(out), out, "pvf-list.txt");
     }
@@ -392,7 +409,7 @@ static int pvf_list_main(void) {
     Buf d = {0};
     int ok = pvf_list(&p, &d) && file_write(out, d.p, d.n);
     if (ok) app_log("PVF 清单 · %d 个文件 → %s", p.nleaf, out);
-    else app_err("导出 PVF 清单失败：%s", err);
+    else app_err("导出 PVF 清单失败：%s（Win32 %lu）", out, GetLastError());
     buf_free(&d);
     pvf_close(&p);
     app_shutdown();
@@ -401,12 +418,8 @@ static int pvf_list_main(void) {
 
 // --pvf-extract=内部路径:输出文件：取出 PVF 里的单个文件（排障 / 数据提取用）
 static int pvf_extract_main(void) {
-    const WCHAR *cl = GetCommandLineW();
-    const WCHAR *at = wcsstr(cl, L"--pvf-extract=");
-    if (!at) return 1;
     char spec[MAX_PATH * 2], inner[MAX_PATH], outer[MAX_PATH];
-    utf8(at + 14, spec, sizeof(spec));
-    str_trim(spec);
+    if (cli_value(L"--pvf-extract=", spec, sizeof(spec)) != 1) { app_shutdown(); return 1; }
     char *sep = strchr(spec, ':');
     if (!sep) {
         app_err("用法：--pvf-extract=<PVF 内路径>:<输出文件>");
@@ -435,14 +448,9 @@ static int pvf_extract_main(void) {
 // --db-dump[=路径]：按配置连库，导出整库 SQL 后退出（供脚本/排障用）
 static int db_dump_main(void) {
     char path[MAX_PATH];
-    const WCHAR *cl = GetCommandLineW();
-    const WCHAR *at = wcsstr(cl, L"--db-dump=");
-    if (at) {
-        char tmp[MAX_PATH];
-        utf8(at + 10, tmp, sizeof(tmp));
-        str_trim(tmp);
-        snprintf(path, sizeof(path), "%s", tmp);
-    } else {
+    int value = cli_value(L"--db-dump=", path, sizeof(path));
+    if (value < 0) { app_shutdown(); return 2; }
+    if (!value) {
         db_dump_path(path, sizeof(path));
     }
     if (!wait_db()) {
@@ -1162,13 +1170,11 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show) {
     g_hinst = inst;
     SetUnhandledExceptionFilter(crash_filter);   // 崩了先把现场写下来
     // 自测模式：跑一遍纯函数自检后退出，不建窗口、不连库
-    if (wcsstr(GetCommandLineW(), L"--selftest")) return selftest_run();
+    if (cli_has(L"--selftest")) return selftest_run();
     // 贴图包自测：--npk-test=<目录>，把索引里前若干条真解一遍（模糊测试用）
-    if (wcsstr(GetCommandLineW(), L"--npk-test=")) {
-        const WCHAR *at = wcsstr(GetCommandLineW(), L"--npk-test=");
+    if (cli_has(L"--npk-test")) {
         char dir[MAX_PATH];
-        utf8(at + 11, dir, sizeof(dir));
-        str_trim(dir);
+        if (cli_value(L"--npk-test=", dir, sizeof(dir)) != 1) return 2;
         app_init();
         int n = app_npk_decode_all(dir, 300);
         app_log("npk-test：%s 解出 %d 个图标", dir, n);
@@ -1187,13 +1193,13 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show) {
     app_init();
     ui_init(inst, g.cfg.font);
 
-    if (wcsstr(GetCommandLineW(), L"--db-test")) return db_test_main();
-    if (wcsstr(GetCommandLineW(), L"--grab-probe")) return grab_probe_main();
-    if (wcsstr(GetCommandLineW(), L"--pvf-nstr=")) return pvf_nstr_main();
-    if (wcsstr(GetCommandLineW(), L"--pvf-list")) return pvf_list_main();
-    if (wcsstr(GetCommandLineW(), L"--pvf-extract=")) return pvf_extract_main();
-    if (wcsstr(GetCommandLineW(), L"--db-dump")) return db_dump_main();
-    if (wcsstr(GetCommandLineW(), L"--db-restore")) return db_restore_main();
+    if (cli_has(L"--db-test")) return db_test_main();
+    if (cli_has(L"--grab-probe")) return grab_probe_main();
+    if (cli_has(L"--pvf-nstr")) return pvf_nstr_main();
+    if (cli_has(L"--pvf-list")) return pvf_list_main();
+    if (cli_has(L"--pvf-extract")) return pvf_extract_main();
+    if (cli_has(L"--db-dump")) return db_dump_main();
+    if (cli_has(L"--db-restore")) return db_restore_main();
 
     // 单实例提醒：两个窗口同时改同一个号，写库会互相覆盖（且没人能看出是哪边写的）。
     // 命令行模式（--db-dump/--db-restore 等）不受限，脚本要能边开界面边跑。

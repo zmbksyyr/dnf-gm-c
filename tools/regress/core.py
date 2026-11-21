@@ -86,7 +86,8 @@ def PID(page, n):
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
-BUILD = os.environ.get("DNF_GM_BUILD") or os.path.join(os.path.dirname(ROOT), "_build", "DNF_GM_C")
+BUILD = os.path.abspath(os.environ.get("DNF_GM_BUILD") or
+                        os.path.join(os.path.dirname(ROOT), "_build", "DNF_GM_C"))
 EXE = os.path.join(BUILD, "DNF_GM.exe")
 SHOTS = os.path.join(BUILD, "shots")
 
@@ -335,8 +336,14 @@ def db():
             port = int(cfg.get("db", "port", fallback=port))
             user = cfg.get("db", "user", fallback=user)
             pwd = cfg.get("db", "pwd", fallback=pwd)
-    return pymysql.connect(host=host, port=port, user=user, password=pwd,
+    conn = pymysql.connect(host=host, port=port, user=user, password=pwd,
                            charset="utf8mb4", autocommit=True)
+    # Test fixtures recreate legacy tables with zero-date defaults. This only
+    # affects the harness connection; GM initializes its own session separately.
+    with conn.cursor() as cur:
+        cur.execute("SET SESSION sql_mode=REPLACE(REPLACE(@@SESSION.sql_mode,"
+                    "'NO_ZERO_IN_DATE',''),'NO_ZERO_DATE','')")
+    return conn
 
 
 # ---------------------------------------------------------------- 用例框架

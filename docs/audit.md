@@ -890,3 +890,31 @@ Windows 10 x64 build 19044／Native x86 与授权 Ubuntu 22.04.5／WSL2 Linux
 Linux 一次十项回归运行时比较栈仍在，均保留历史记录，最终 SQL 验收另在停游戏后重跑。
 两端正常停服、恢复诊断脚本及 Linux 测试 Robot，Windows 3103 个、Linux 1580 个
 冷备文件逐一校验恢复。证据位于相邻 `x/dnf-gm-output/evidence/online-expert/`。
+
+## 命令行路径、日期模式与当前回归（2026-11-21）
+
+复现并修正直接截取原始命令行造成的带空格／中文路径失败，以及路径含
+`--selftest`、`--pvf-list` 文本时误入其他模式。全部诊断入口现在使用 Windows
+参数解析和独立选项匹配；PVF 清单写入失败不再读取未初始化的错误缓冲。
+真实 PVF 的 411295 路径清单及 town.lst 提取在普通、中文空格和含选项文本的
+输出路径下逐字节一致。严格构建及内部自检通过。
+
+MySQL 5.7 严格默认模式拒绝原游戏表中的零日期。GM 每条连接只移除 SESSION 的
+NO_ZERO_DATE／NO_ZERO_IN_DATE，保留严格校验，不修改 GLOBAL；设置失败拒绝连接。
+本轮同时修正回归器的 Windows 文件框路径、单实例冲突、原 ELF 字符编码断言、
+DPI 下选中行及副职业夹具恢复；邮件读取失败按现有界面提示点击刷新恢复。
+
+Windows MySQL 5.7.44 独立副本 33316：完整85项初跑74通过、1项邮件编码断言失败、
+10项跳过；修正断言后文本邮件单项通过，再经正常GUI发送附件建立夹具，邮件7项
+全部通过、无跳过，行指纹及自增计数恢复。最新CLI整库备份还原330张基表校验和
+无差异，截断备份明确拒绝。该记录不将早期完整回归改写成85项全部通过。
+
+Ubuntu 22.04／WSL2 Linux 5.10.16.3、MySQL 5.7.44 独立副本33306：同一Windows
+GM连接Linux数据库，完整85项81通过、0失败、4跳过。跳过日志显示上限、无错误物品
+弹窗及两项需要可选旧投递表的克隆夹具。330表备份还原无差异；7项邮件全部通过，
+正常发放夹具和四张表指纹及charac_info自增计数21还原。没有宣称Linux原生GUI、
+在线桥接、图形客户端领取或整体负载通过。原3306数据库未被还原。
+
+证据位于工作区 `x/acceptance-20261121/`：`gm-linux-regression-reviewed.log`、
+`gm-windows-regression-reviewed.log`、`gm-windows-mail-fixture-final.log`、
+`gm-windows-backup-cli-final.log`、`gm-pvf-cli-final.log` 和 `gm-selftest-cli-final.log`。

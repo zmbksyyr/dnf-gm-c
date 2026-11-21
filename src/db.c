@@ -143,6 +143,19 @@ int db_open(Db *d, const char *host, int port, const char *user, const char *pwd
         snprintf(err, ERRBUF, "%s", d->conn.err);
         return 0;
     }
+    // Original game tables use zero dates for unreceived mail and other unset
+    // timestamps. Keep strict validation, changing only the two incompatible
+    // date flags for this connection, never the server's global configuration.
+    MyResult r = {0};
+    int ok = mysql_query(&d->conn,
+        "SET SESSION sql_mode=REPLACE(REPLACE(@@SESSION.sql_mode,"
+        "'NO_ZERO_IN_DATE',''),'NO_ZERO_DATE','')", &r);
+    my_free(&r);
+    if (!ok) {
+        snprintf(err, ERRBUF, "设置游戏日期兼容模式失败：%s", d->conn.err);
+        mysql_close(&d->conn);
+        return 0;
+    }
     return 1;
 }
 

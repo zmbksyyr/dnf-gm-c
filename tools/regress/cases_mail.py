@@ -374,7 +374,7 @@ def list_load(ctx):
 
 
 @core.case("mail.list_fail_keeps", needs=("gui", "db"), group="always",
-           desc="邮件查询失败时列表不塌成空、提示停在读取中，放锁后自行恢复")
+           desc="邮件查询失败时保留旧列表并提示重试，放锁后刷新恢复")
 def list_fail_keeps(ctx):
     """验：查询失败只作废这次拉取，不把旧列表当空数据，也不显示「共 0 封邮件」。"""
     cno = ctx.char_no()
@@ -405,13 +405,14 @@ def list_fail_keeps(ctx):
                                    marker=MAIL_SELECT)
         ctx.ok("应用侧报了「%s」" % MAIL_FAIL, seen, "打掉 %d 条" % killed)
 
-        time.sleep(1.5)                       # 让重试再转两圈
+        time.sleep(1.5)
         rows, info = _mail_state(ctx)
         ctx.ok("失败后列表没塌成 0 行", rows == n, "rows=%s" % rows)
-        ctx.ok("提示停在「正在读取邮件…」", "正在读取邮件" in info, info)
+        ctx.ok("提示明确说明失败并可刷新重试", "读取失败" in info and "刷新" in info, info)
         ctx.ok("提示没有变成「共 0 封邮件」", "共 0 封邮件" not in info, info)
 
-        lock.close()                          # 放锁，靠下次重试把列表拉回来
+        lock.close()
+        core.press(ctx.ctl(M_REFRESH), 0.0)
         rows, info = _wait_mail(ctx, n)
         ctx.check("放锁后行数回到库行数", rows, n)
         ctx.ok("放锁后提示恢复成「共 %d 封邮件」" % n,
@@ -518,7 +519,8 @@ def send_text(ctx):
             time.sleep(0.3)
         ctx.check("发送后 letter 多出一行",
                   ctx.q1("SELECT COUNT(*) FROM " + LETTER), before_n + 1)
-        ctx.check("落库内容对得上", got, ("GM", SEND_TEXT))
+        decoded = tuple(core.game_text(value) for value in got) if got else None
+        ctx.check("落库内容按原 ELF 约定解码后对得上", decoded, ("GM", SEND_TEXT))
 
         # 日志的先后顺序就是「列表被置回未加载、随后又拉了一次」的落地证据
         core.wait_until(lambda: (MAIL_SENT in _log_since(mark)
@@ -656,7 +658,7 @@ def _swap_snapshot(ctx, cno, mid):
         "tmp_n": ctx.q1("SELECT COUNT(*) FROM " + CHARAC_INFO + " WHERE charac_no=%s",
                         (TMP_NO,)),
         "name_n": ctx.q1("SELECT COUNT(*) FROM " + CHARAC_INFO + " WHERE charac_name=%s",
-                         (TMP_NAME,)),
+                         (core.game_storage(TMP_NAME),)),
         "postal_n": ctx.q1("SELECT COUNT(*) FROM " + POSTAL +
                            " WHERE receive_charac_no=%s AND delete_flag=0", (cno,)),
         "tmp_postal": ctx.q1("SELECT COUNT(*) FROM " + POSTAL +
@@ -677,16 +679,18 @@ def _copy_row(ctx, dbn, tb, key, src, new, name=None):
     """按列名整行复制（主键换成 new，可选换角色名）。"""
     cs = _cols(ctx, dbn, tb)
     sel = []
+    args = []
     for c in cs:
         if c == key:
             sel.append(str(new))
         elif name is not None and c == "charac_name":
-            sel.append("'%s'" % name)
+            sel.append("%s")
+            args.append(core.game_storage(name))
         else:
             sel.append("`%s`" % c)
     ctx.cur.execute("INSERT INTO `%s`.`%s` (%s) SELECT %s FROM `%s`.`%s` WHERE `%s`=%%s"
                     % (dbn, tb, ",".join("`%s`" % c for c in cs), ",".join(sel),
-                       dbn, tb, key), (src,))
+                       dbn, tb, key), tuple(args) + (src,))
 
 
 def _swap_begin(ctx):
@@ -704,7 +708,7 @@ def _swap_begin(ctx):
 
 def _swap_prepare(ctx, cno, before):
     """建一个没有邮件的临时角色，并校准左栏两个角色的行坐标。"""
-    src_name = before["src"][0]
+    src_name = core.game_text(before["src"][0])
     # 两条是本用例的前提，不是产品行为：不满足就跳过，不判失败
     if not before["postal_n"]:
         ctx.skip("前置不满足：源角色没有邮件")
@@ -723,8 +727,8 @@ def _swap_prepare(ctx, cno, before):
     _copy_row(ctx, "taiwan_cain", "charac_info", "charac_no", cno, TMP_NO, name=TMP_NAME)
     _copy_row(ctx, "taiwan_cain_2nd", "inventory", "charac_no", cno, TMP_NO)
     if not ctx.ok("临时角色已建（charac_info 与 inventory 各一行）",
-                  ctx.q1("SELECT charac_name FROM " + CHARAC_INFO +
-                         " WHERE charac_no=%s", (TMP_NO,)) == TMP_NAME
+                  core.game_text(ctx.q1("SELECT charac_name FROM " + CHARAC_INFO +
+                                       " WHERE charac_no=%s", (TMP_NO,))) == TMP_NAME
                   and ctx.q1("SELECT COUNT(*) FROM " + INVENTORY +
                              " WHERE charac_no=%s", (TMP_NO,)) == 1):
         return None

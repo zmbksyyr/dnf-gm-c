@@ -16,7 +16,8 @@ u = core.u
 @core.case("gm.modal_owner_close", needs=("gui",), group="always",
            desc="弹窗打开时关闭其主窗口，退出消息穿过模态循环，进程正常退出")
 def modal_owner_close(ctx):
-    p, h = core.boot(connect=False, page=11, wait=0.2)
+    p, h = ctx.proc, ctx.main
+    ctx.page(11)
     try:
         core.press(core.ctl(h, 2106), 0)
         d = core.progress_wait(p.pid)
@@ -361,7 +362,7 @@ def _select_char(ctx, cno, timeout=15.0):
     """
     _close_box(ctx)
     core.click_at(u.GetDlgItem(ctx.main, IDC_CHLIST), 40, 12, 1.0)
-    want = ctx.q1("SELECT charac_name FROM taiwan_cain.charac_info WHERE charac_no=%s", (cno,))
+    want = core.game_text(ctx.q1("SELECT charac_name FROM taiwan_cain.charac_info WHERE charac_no=%s", (cno,)))
     ctx.page(PAGE_GM)
     t0 = time.time()
     while time.time() - t0 < timeout:
@@ -530,8 +531,10 @@ def gm_stable_item_sel(ctx):
     if n < 4:
         ctx.skip("物品只有 %d 行，选不出第 3 行" % n)
         return
-    for y in (12, 34, 56):
+    for y in range(32, 160, 8):
         core.click_at(il, 40, y, 0.15)
+        if u.SendMessageW(il, LVM_GETNEXTITEM, -1, LVNI_SELECTED) >= 2:
+            break
     sel = u.SendMessageW(il, LVM_GETNEXTITEM, -1, LVNI_SELECTED)
     if not ctx.ok("点中了第 3 行", sel >= 2, "选中行 %s" % sel):
         return
@@ -688,7 +691,10 @@ def gm_btn_one_key(ctx):
         _take_soft(ctx, snap, "taiwan_cain_2nd.skill", "charac_no", cno,
                    ("remain_sp_2nd", "remain_sfp_1st", "remain_sfp_2nd"))
         _take_soft(ctx, snap, "taiwan_cain.charac_stat", "charac_no", cno, ("fatigue", "used_fatigue",))
-        _take_soft(ctx, snap, "taiwan_cain.charac_info", "charac_no", cno, ("fatigue",))
+        _take_soft(ctx, snap, "taiwan_cain.charac_info", "charac_no", cno, ("fatigue", "expert_job"))
+        # The expert button correctly refuses characters without a profession.
+        # Exercise the existing profession-1 PVF curve, restoring it afterward.
+        ctx.cur.execute("UPDATE taiwan_cain.charac_info SET expert_job=1 WHERE charac_no=%s", (cno,))
         if not ctx.ok("选中第一个角色", _select_char(ctx, cno)):
             return
         for label, cid, table, col, target, dirty in (
