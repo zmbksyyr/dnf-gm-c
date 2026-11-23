@@ -57,6 +57,12 @@ class DataTests(unittest.TestCase):
                                    user=cls.params["user"], password=cls.params["pwd"],
                                    charset="utf8mb4", autocommit=True, read_timeout=30)
         cls.cur = cls.conn.cursor()
+        # Original tables use zero-date defaults. Match the production
+        # connection's date compatibility while retaining strict validation.
+        cls.cur.execute('SELECT @@SESSION.sql_mode')
+        modes = [mode for mode in cls.cur.fetchone()[0].split(',')
+                 if mode not in ('NO_ZERO_DATE', 'NO_ZERO_IN_DATE')]
+        cls.cur.execute('SET SESSION sql_mode=%s', (','.join(modes),))
         cls.cur.execute("SELECT charac_no,m_id FROM taiwan_cain.charac_info "
                         "WHERE delete_flag=0 ORDER BY charac_no DESC LIMIT 1")
         cls.cno, cls.mid = cls.cur.fetchone()
@@ -2505,8 +2511,8 @@ class DataTests(unittest.TestCase):
             self.assertEqual(self.one('SELECT COUNT(*) FROM taiwan_billing.' + table +
                                      ' WHERE account IN (%s,%s)', (str(mid), str(empty))), 0)
         try:
-            self.cur.executemany('INSERT INTO d_taiwan.accounts (UID,accountname) VALUES (%s,%s)',
-                                 [(mid, 'audit_bubble'), (empty, 'audit_bubble_empty')])
+            self.cur.executemany('INSERT INTO d_taiwan.accounts (UID,accountname,password) VALUES (%s,%s,%s)',
+                                 [(mid, 'audit_bubble', ''), (empty, 'audit_bubble_empty', '')])
             self.cur.execute('INSERT INTO taiwan_login.login_account_3 (m_id,login_status,last_login_date) '
                              'VALUES (%s,0,NOW())', (mid,))
             for table, key in [('taiwan_cain.charac_info', 'charac_no'),

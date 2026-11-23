@@ -918,3 +918,36 @@ GM连接Linux数据库，完整85项81通过、0失败、4跳过。跳过日志�
 证据位于工作区 `x/acceptance-20261121/`：`gm-linux-regression-reviewed.log`、
 `gm-windows-regression-reviewed.log`、`gm-windows-mail-fixture-final.log`、
 `gm-windows-backup-cli-final.log`、`gm-pvf-cli-final.log` 和 `gm-selftest-cli-final.log`。
+
+## 当前基线的真实在线余额桥接（2026-11-23）
+
+在 Windows 10 build 19044／Native x86 与 Ubuntu 22.04／WSL2 Linux 5.10.16.3 的
+独立副本中，分别运行固定原 i386 game `da417c5e…b79979`、PVF `c3dde22a…22dec`、
+MySQL 5.7.44 和当前生产 `gm_bridge.lua`。保留既有 DP2 及其拍卖搜索兼容保护。
+Windows 生产数据层探针连接两端；每端使用两个普通 RobotVo 城镇会话，未启动调度器。
+本轮未改变生产 C/Lua、Native 或 Robot 源码。
+
+每端执行 16 次余额调用：14 条队列回执为 `done/saved`，一次增币溢出明确拒绝，
+一次错误归属在提交检查时拒绝。六路并发按 1..6 增币全部累加，重复设置保持幂等；
+退出重登后，原游戏回执的修改前余额仍为复活币 33、金币 3，再经生产桥接恢复为 5、0。
+每端实际接收的 14 条对应 type14 单项通知前缀均与保存回执值匹配。
+这不代表完整登录包相等，也不代替图形游戏客户端显示或 GM GUI 操作验收。
+
+另在两端分别验证数据库残留在线标记、游戏中无当前角色的场景：泡点发放数为零，
+直接增币返回 `wrong_active_character`，夹具清理后的十张业务表内容及自增值均恢复。
+v1..v11 新鲜心跳仅作为就绪检查，本轮没有执行其余版本的在线修改。
+
+Linux 首次负向用例在创建夹具时失败：账号缺必填 password，零日期默认值又阻止了
+恢复自增值的 DDL。修正回归器，显式提供测试账号密码；只在测试连接中移除
+NO_ZERO_DATE／NO_ZERO_IN_DATE，保留严格校验，GLOBAL 模式保持不变。
+修正后真实负向用例通过，两端停游戏后的三项定向严格模式回归也各自通过。
+早期 MySQL 状态变量查询、远程维护账号连接及夹具失败记录均保留，不计为通过。
+
+Windows 两次游戏正常停止均代码 0；Linux 游戏正常退出代码 0，其他八个原辅助服务
+按此前基线在正常停服时返回 1，未记为全部服务退出代码 0。临时 DP2 原始字节恢复，
+每次仅删除新建的 22 张桥接表；十张备份业务表恢复，其他自然会话日志保留。
+Linux 使用新复制的 ext4 和数据库目录，测试数据库已正常关闭，既存 33306 副本未动。
+本轮不新增地下城、其他在线功能、保存故障注入或整体负载结论。
+
+证据入口为工作区 `x/acceptance-20261121/native-skill-semantics/gm-online-stage-audit.json`，
+SHA-256 `5126a02e5343ba5783d4e251cdf9d8e3a2b7fe56f8394dbe76377ab81a9b3269`。
