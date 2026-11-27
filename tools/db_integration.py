@@ -273,6 +273,43 @@ class DataTests(unittest.TestCase):
         values.append(self.one('SELECT cargo FROM taiwan_cain.account_cargo WHERE m_id=%s', (TEST_NO,)))
         return values
 
+    def test_container_load_empty_original_blobs_without_writes(self):
+        fields = [('taiwan_cain_2nd.inventory', 'charac_no', 'inventory'),
+                  ('taiwan_cain_2nd.inventory', 'charac_no', 'equipslot'),
+                  ('taiwan_cain_2nd.inventory', 'charac_no', 'creature'),
+                  ('taiwan_cain_2nd.charac_inven_expand', 'charac_no', 'cargo'),
+                  ('taiwan_cain_2nd.charac_inven_expand', 'charac_no', 'jewel'),
+                  ('taiwan_cain.account_cargo', 'm_id', 'cargo')]
+        with self.container_fixture():
+            for index, (table, key, column) in enumerate(fields):
+                with self.subTest(container=column, table=table):
+                    before = self.container_values()
+                    try:
+                        self.cur.execute('UPDATE ' + table + ' SET ' + column + "='' WHERE " + key + '=%s', (TEST_NO,))
+                        expected = before.copy(); expected[index] = b''
+                        result = self.probe('container-load', TEST_NO, TEST_NO)
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        slots = [249] * 6; slots[index] = 0
+                        self.assertIn('slots=' + ','.join(map(str, slots)), result.stdout)
+                        self.assertEqual(self.container_values(), expected)
+                    finally:
+                        self.cur.execute('UPDATE ' + table + ' SET ' + column + '=%s WHERE ' + key + '=%s', (before[index], TEST_NO))
+
+    def test_container_load_rejects_nonempty_corrupt_blobs(self):
+        with self.container_fixture():
+            for table, column in [('taiwan_cain_2nd.inventory', 'creature'),
+                                  ('taiwan_cain_2nd.charac_inven_expand', 'jewel')]:
+                for damaged in (b'\x00', bytes(5), bytes(12)):
+                    with self.subTest(container=column, bytes=len(damaged)):
+                        self.cur.execute('UPDATE ' + table + ' SET ' + column + '=%s WHERE charac_no=%s', (damaged, TEST_NO))
+                        before = self.container_values()
+                        result = self.probe('container-load', TEST_NO, TEST_NO)
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertTrue(result.stderr)
+                        self.assertEqual(self.container_values(), before)
+                valid = struct.pack('<I', 0) + zlib.compress(bytes(61 * 249))
+                self.cur.execute('UPDATE ' + table + ' SET ' + column + '=%s WHERE charac_no=%s', (valid, TEST_NO))
+
     def test_account_money_lazy_create_range_and_preserved_cargo(self):
         with self.container_fixture():
             self.cur.execute('SELECT cargo,capacity FROM taiwan_cain.account_cargo WHERE m_id=%s', (TEST_NO,))

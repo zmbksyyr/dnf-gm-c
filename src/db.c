@@ -419,7 +419,8 @@ void db_free_data(CharData *cd) {
 }
 
 static void take_blob(Db *d, const MyResult *r, int row, int col, Blob *b, const char *label, Err err) {
-    if (my_text(r, row, col) == NULL) { b->ok = 1; return; }
+    // Original new characters leave unused containers as zero-length blobs.
+    if (my_text(r, row, col) == NULL || my_len(r, row, col) == 0) { b->ok = 1; return; }
     Err e = {0};
     if (!blob_unpack(my_text(r, row, col), (size_t)my_len(r, row, col), b, e)) {
         snprintf(b->err, sizeof(b->err), "%s", label);

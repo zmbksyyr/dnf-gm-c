@@ -273,6 +273,13 @@ static int run_probe(int argc, char **argv) {
         }
         if (ok) ok = db_save_containers(&d, &c, packed, mask, err);
         for (int p = 0; p < 6; p++) buf_free(&packed[p]);
+    } else if (!strcmp(argv[1], "container-load") && argc == 4) {
+        CharData data = {0};
+        ok = db_load_data(&d, &c, &data, err) && !err[0];
+        if (ok)
+            printf("slots=%d,%d,%d,%d,%d,%d\n", data.inv.n, data.equip.n, data.creature.n,
+                   data.cargo.n, data.jewel.n, data.account_cargo.n);
+        db_free_data(&data);
     } else if (!strcmp(argv[1], "item-slot") && argc == 8) {
         CharData data = {0};
         Buf packed[6] = {0};
