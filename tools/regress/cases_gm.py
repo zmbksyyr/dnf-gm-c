@@ -4,6 +4,9 @@ import configparser
 import ctypes
 import ctypes.wintypes as wt
 import os
+from pathlib import Path
+import struct
+import tempfile
 import time
 from contextlib import contextmanager
 import subprocess
@@ -82,6 +85,38 @@ def _lev_max():
         except Exception:
             v = 85
     return v if 1 <= v <= 255 else 85
+
+
+def _expert_max_exp(profession):
+    """Read the expected accumulated experience from the configured real PVF."""
+    with tempfile.TemporaryDirectory(prefix="expert-curve-", dir=core.BUILD) as folder:
+        def extract(inner):
+            output = Path(folder) / "entry.bin"
+            subprocess.run([core.EXE, "--pvf-extract=" + inner + ":" + str(output)],
+                           cwd=core.BUILD, check=True, capture_output=True, timeout=60)
+            return output.read_bytes()
+
+        strings = extract("stringtable.bin")
+        def string(index):
+            start, end = struct.unpack_from('<II', strings, 4 + index * 4)
+            return strings[4 + start:4 + end].rstrip(b'\0').decode('ascii')
+
+        def tokens(raw):
+            return list(struct.iter_unpack('<BI', raw[2:2 + (len(raw) - 2) // 5 * 5]))
+
+        entries = tokens(extract("character/expertjob.lst"))
+        path = next(string(entries[i + 1][1]) for i in range(len(entries) - 1)
+                    if entries[i] == (2, profession) and entries[i + 1][0] == 7)
+        curve = tokens(extract("character/" + path))
+        begin = next(i for i, (kind, value) in enumerate(curve)
+                     if kind == 5 and string(value) == '[expertness exp]') + 1
+        end = next(i for i in range(begin, len(curve)) if curve[i][0] == 5)
+        assert string(curve[end][1]) == '[/expertness exp]'
+        rows = curve[begin:end]
+        assert rows and len(rows) % 3 == 0
+        assert all(tuple(t[0] for t in rows[i:i + 3]) == (2, 2, 7)
+                   for i in range(0, len(rows), 3))
+        return rows[-3][1]
 
 
 def _until(fn, want, timeout=10.0, step=0.3):
@@ -676,7 +711,7 @@ def _one_key(ctx, snap, cno, label, cid, table, col, target, dirty):
               _until(lambda: ctx.q1(sel, (cno,)), want, 10.0), want)
 
 
-@core.case("gm.btn.one_key", needs=("gui", "db"), group="always",
+@core.case("gm.btn.one_key", needs=("gui", "db", "pvf"), group="always",
            desc="一键按钮逐个先改脏值再点，看它是否落到目标值（SP/QP/负重/槽位/装备等级/专家/疲劳）")
 def gm_btn_one_key(ctx):
     cno = _prep(ctx)
@@ -693,8 +728,9 @@ def gm_btn_one_key(ctx):
         _take_soft(ctx, snap, "taiwan_cain.charac_stat", "charac_no", cno, ("fatigue", "used_fatigue",))
         _take_soft(ctx, snap, "taiwan_cain.charac_info", "charac_no", cno, ("fatigue", "expert_job"))
         # The expert button correctly refuses characters without a profession.
-        # Exercise the existing profession-1 PVF curve, restoring it afterward.
+        # Exercise profession 1 against this instance's PVF curve.
         ctx.cur.execute("UPDATE taiwan_cain.charac_info SET expert_job=1 WHERE charac_no=%s", (cno,))
+        expert_target = _expert_max_exp(1)
         if not ctx.ok("选中第一个角色", _select_char(ctx, cno)):
             return
         for label, cid, table, col, target, dirty in (
@@ -706,7 +742,7 @@ def gm_btn_one_key(ctx):
                 # 目标值取端允许的最高等级（settings.ini [gm] lev_max）
                 ("解锁装备等级", G["UNLOCK"], "taiwan_cain.charac_manage_info",
                  "max_equip_level", _lev_max(), 10),
-                ("满专家", G["EXPERT"], "taiwan_cain.charac_stat", "expert_job_exp", 2054, 7),
+                ("满专家", G["EXPERT"], "taiwan_cain.charac_stat", "expert_job_exp", expert_target, 7),
                 ("补满疲劳", G["FATIGUE"], "taiwan_cain.charac_stat", "fatigue", None, 7)):
             _one_key(ctx, snap, cno, label, cid, table, col, target, dirty)
     finally:

@@ -1680,7 +1680,7 @@ class DataTests(unittest.TestCase):
                 before = self.quest_snapshot()
                 r = self.probe('quest-init', TEST_NO, TEST_NO)
                 self.assertNotEqual(r.returncode, 0)
-                self.assertIn('回读不一致', r.stderr)
+                self.assertIn('回读校验失败', r.stderr)
                 self.assertEqual(self.quest_snapshot(), before)
 
     def test_quest_slot_stale_selection_and_atomic_purge(self):
