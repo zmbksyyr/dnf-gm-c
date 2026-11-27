@@ -78,16 +78,21 @@ static void sb_add(StabBuild *b, const char *s, int len) {
 }
 
 // ---------------- IdTab ----------------
-const char *idtab_get(const IdTab *t, u32 key) {
-    if (!t || t->n == 0) return "";
+static int key_index(const IdTab *t, u32 key) {
+    if (!t || t->n == 0) return -1;
     int lo = 0, hi = t->n - 1;
     while (lo <= hi) {
         int mid = (lo + hi) >> 1;
-        if (t->key[mid] == key) return stab_get(&t->names, (int)t->stroff[mid]);
+        if (t->key[mid] == key) return mid;
         if (t->key[mid] < key) lo = mid + 1;
         else hi = mid - 1;
     }
-    return "";
+    return -1;
+}
+
+const char *idtab_get(const IdTab *t, u32 key) {
+    int i = key_index(t, key);
+    return i < 0 ? "" : stab_get(&t->names, (int)t->stroff[i]);
 }
 
 void idtab_free(IdTab *t) {
@@ -1242,19 +1247,6 @@ void pvf_close(Pvf *p) {
 const char *pvf_item_name(const Pvf *p, u32 id) {
     if (!p || !p->opened) return "";
     return idtab_get(&p->items, id);
-}
-
-// 物品编号在物品表里的下标（-1 = 没有这件）
-static int key_index(const IdTab *t, u32 key) {
-    if (!t || t->n == 0) return -1;
-    int lo = 0, hi = t->n - 1;
-    while (lo <= hi) {
-        int mid = (lo + hi) >> 1;
-        if (t->key[mid] == key) return mid;
-        if (t->key[mid] < key) lo = mid + 1;
-        else hi = mid - 1;
-    }
-    return -1;
 }
 
 int pvf_item_kind(const Pvf *p, u32 id) {

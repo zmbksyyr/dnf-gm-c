@@ -100,7 +100,7 @@ static void pwd_sync(void) {
 }
 
 // ---- 角色卡 ----
-// SP 和 TP 各占一行：挤成「SP a / b · TP c / d」一行时，满额（90000/90000）
+// SP 和 TP 各占一行：挤成「SP a / b · TP c / d」一行时，满额（65535/65535）
 // 这串字在卡片里放不下，末尾会被卡片边裁掉一半。
 enum { CARD_N = 14 };
 static const char *kCardKey[CARD_N] = {"名称", "等级",   "职业", "状态",     "金币", "点券", "复活币",
@@ -115,7 +115,7 @@ static HWND g_ck[CARD_N], g_cv[CARD_N];
 
 // ---------------------------------------------------------------- 角色卡
 // 内容没变就不重写：tick 每 100ms 跑一次，无条件 SetWindowText 会把
-// 13 个标签每秒刷 130 遍，白白制造无效区和闪烁。
+// 14 个标签每秒刷 140 遍，白白制造无效区和闪烁。
 static char s_card_txt[CARD_N][160];
 static int  s_card_init;
 
@@ -159,9 +159,7 @@ static void card_refresh(void) {
     app_money_text(d->account_money, t1, sizeof(t1));
     card_put(7, t1);
 
-    // 三行都只写当前值，不写「/ 上限」：上限是各渠道自己算的满额（SP 90000、
-    // TP 90000、QP 却是 0），三行摆在一起时 QP 独独少一半，看着像没读到数据。
-    // 需要看满额的场合去游戏里看，这里只回答「现在有多少」。
+    // SP/TP 和 QP 使用不同的通知范围；角色卡只显示当前值。
     fmt(b, sizeof(b), "%d", d->sp);
     card_put(8, b);
     fmt(b, sizeof(b), "%d", d->tp);
