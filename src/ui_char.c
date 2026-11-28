@@ -518,7 +518,8 @@ static LRESULT scan_proc(HWND d, UINT m, WPARAM wp, LPARAM lp, void *ctx) {
     (void)lp;
     (void)ctx;
     if (m == WM_TIMER) {
-        if (s_scan_busy && !s_scan_live) {
+        // 先让 app_tick 收走上一作业的结果，避免自动复扫吞掉尚未记录的失败原因。
+        if (s_scan_busy && !s_scan_live && g.job_act.state == 0) {
             s_scan_busy = 0;
             if (s_phase) {                       // 清除完，自动复扫一遍看结果
                 s_phase = 0;
