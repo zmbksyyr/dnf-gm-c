@@ -534,6 +534,7 @@ def rename_cn(ctx):
     orig = _char_row(ctx, cno)
     if not ctx.ok("读到角色名字快照", orig is not None, repr(orig)) or not _offline(ctx, mid):
         return
+    view = _view_row(ctx, mid)
     target = _free_name(ctx, "测试角色")
     if target is None:
         ctx.skip("前置不满足：造不出一个没被占用的中文名")
@@ -560,7 +561,115 @@ def rename_cn(ctx):
     finally:
         got = _rename_via_gui(ctx, cno, orig[0], 8.0)
         ctx.cur.execute("UPDATE taiwan_cain.charac_info SET charac_name=UNHEX(%s) WHERE charac_no=%s", (orig[1], cno))
+        if view is not None:
+            _view_restore(ctx, mid, view)
+            ctx.ok("选角缓存还原后逐字节一致", _view_row(ctx, mid) == view)
         ctx.check("名字还原后字节与改前一致", _char_row(ctx, cno), orig)
+
+
+@core.case("char.rename_view", needs=("gui", "db"), group="always",
+           desc="改名同步选角缓存；拒写/静默丢写/损坏回滚，缺槽不新建，其余字节保持")
+def rename_view(ctx):
+    cno = ctx.char_no()
+    if not ctx.ok("库里有角色", cno is not None):
+        return
+    mid, orig = _mid(ctx, cno), _char_row(ctx, cno)
+    view = _view_row(ctx, mid)
+    if not ctx.ok("读到名字与选角缓存快照", orig is not None and view is not None) or not _offline(ctx, mid):
+        return
+    trigger = "r4_blk_view_name"
+    target = _free_name(ctx, "选角缓存验收")
+    if not ctx.ok("有可用的中文目标名字", target is not None):
+        return
+    ctx.cur.execute("SELECT * FROM taiwan_cain.charac_view WHERE m_id=%s", (mid,))
+    view_values = ctx.cur.fetchone()
+    view_columns = [column[0] for column in ctx.cur.description]
+
+    def restore_missing_view():
+        if not _view_row(ctx, mid):
+            ctx.cur.execute("INSERT INTO taiwan_cain.charac_view (%s) VALUES (%s)" %
+                            (",".join("`%s`" % name for name in view_columns),
+                             ",".join(["%s"] * len(view_values))), view_values)
+
+    try:
+        if not ctx.ok("选中第一个角色", _select_char(ctx, orig[0])) or not _gm_page(ctx):
+            return
+        # Explicit cache fixture: real slots retained, one target slot populated
+        # if this offline role has never logged in. Unknown byte detects clearing.
+        raw = bytes(view[3])
+        plain = bytearray(zlib.decompress(raw[4:]))
+        if not ctx.ok("选角缓存槽长有效", bool(plain) and len(plain) % CV_SLOT == 0):
+            return
+        offset = next((k for k in range(0, len(plain), CV_SLOT)
+                       if int.from_bytes(plain[k:k+4], "little") == cno), None)
+        if offset is None:
+            offset = next(k for k in range(0, len(plain), CV_SLOT) if not any(plain[k:k+CV_SLOT]))
+            plain[offset:offset+4] = cno.to_bytes(4, "little")
+        plain[offset+4:offset+24] = orig[0].encode("utf-8").ljust(20, b"\0")
+        plain[offset+100] ^= 0x5d
+        fixture = raw[:4] + zlib.compress(plain)
+        ctx.cur.execute("UPDATE taiwan_cain.charac_view SET info=%s WHERE m_id=%s", (fixture, mid))
+
+        def attempt(name, success):
+            mark = _log_mark()
+            ctx.ok("提交选角缓存改名「%s」" % name, _set_name(ctx, name))
+            hit = _wait_log(mark, ["改名", "完成" if success else "失败"], 15)
+            ctx.ok("选角缓存改名结果符合预期", bool(hit), hit or _log_since(mark)[-300:])
+            expected = name if success else target
+            ctx.check("名字框与已提交值一致", _wait_eq(lambda: _name_box(ctx), expected), expected)
+
+        attempt(target, True)
+        updated = _view_row(ctx, mid)
+        expected = bytearray(plain)
+        expected[offset+4:offset+24] = target.encode("utf-8").ljust(20, b"\0")
+        if not ctx.ok("选角缓存仅名字20字节变化", zlib.decompress(bytes(updated[3])[4:]) == bytes(expected)):
+            return
+        ctx.check("选角缓存前缀与角色数保持", (bytes(updated[3])[:4], updated[0]), (raw[:4], view[0]))
+        ctx.check("角色表名字已提交", _char_name(ctx, cno), target)
+        ctx.shot("rename-view-synced")
+
+        for action, body in (("拒写", "SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='view rename rejection'"),
+                             ("静默丢写", "SET NEW.info=OLD.info")):
+            ctx.cur.execute("CREATE TRIGGER taiwan_cain.%s BEFORE UPDATE ON taiwan_cain.charac_view "
+                            "FOR EACH ROW BEGIN IF OLD.m_id=%d THEN %s; END IF; END" % (trigger, mid, body))
+            before = _view_row(ctx, mid)
+            attempt(_free_name(ctx, "选角回滚验收"), False)
+            ctx.check(action + "时角色名回滚", _char_name(ctx, cno), target)
+            ctx.ok(action + "时选角缓存逐字节回滚", _view_row(ctx, mid) == before)
+            ctx.shot("rename-view-" + ("rejected" if action == "拒写" else "discarded"))
+            ctx.cur.execute("DROP TRIGGER taiwan_cain." + trigger)
+
+        # Missing slot is a valid uncached offline role; no slot/count is created.
+        missing = bytearray(expected)
+        missing[offset:offset+CV_SLOT] = b"\0" * CV_SLOT
+        missing_blob = raw[:4] + zlib.compress(missing)
+        ctx.cur.execute("UPDATE taiwan_cain.charac_view SET info=%s WHERE m_id=%s", (missing_blob, mid))
+        missing_view = _view_row(ctx, mid)
+        next_name = _free_name(ctx, "缺槽改名验收")
+        attempt(next_name, True)
+        target = next_name
+        ctx.ok("缺槽改名不创建槽位或修改计数", _view_row(ctx, mid) == missing_view)
+
+        ctx.cur.execute("DELETE FROM taiwan_cain.charac_view WHERE m_id=%s", (mid,))
+        next_name = _free_name(ctx, "无缓存改名")
+        attempt(next_name, True)
+        target = next_name
+        ctx.check("无缓存行改名不创建缓存行", _view_row(ctx, mid), None)
+        restore_missing_view()
+
+        for damaged in (raw[:4] + b"bad-zlib", raw[:4] + zlib.compress(b"bad-slot")):
+            ctx.cur.execute("UPDATE taiwan_cain.charac_view SET info=%s WHERE m_id=%s", (damaged, mid))
+            before = _view_row(ctx, mid)
+            attempt(_free_name(ctx, "损坏缓存验收"), False)
+            ctx.check("损坏缓存时角色名回滚", _char_name(ctx, cno), target)
+            ctx.ok("损坏缓存保持原字节", _view_row(ctx, mid) == before)
+    finally:
+        ctx.cur.execute("DROP TRIGGER IF EXISTS taiwan_cain." + trigger)
+        ctx.cur.execute("UPDATE taiwan_cain.charac_info SET charac_name=UNHEX(%s) WHERE charac_no=%s", (orig[1], cno))
+        restore_missing_view()
+        _view_restore(ctx, mid, view)
+        ctx.check("名字还原后字节与改前一致", _char_row(ctx, cno), orig)
+        ctx.ok("选角缓存还原后逐字节一致", _view_row(ctx, mid) == view)
 
 
 @core.case("char.rename_latin1", needs=("gui", "db"), group="manual",
@@ -770,6 +879,7 @@ def rename_emoji(ctx):
     before = _char_row(ctx, cno)
     if not ctx.ok("读到角色名字快照", before is not None, repr(before)) or not _offline(ctx, mid):
         return
+    view = _view_row(ctx, mid)
     good = _free_name(ctx, "测试中")
     if good is None:
         ctx.skip("前置不满足：造不出一个没被占用的中文名")
@@ -806,6 +916,9 @@ def rename_emoji(ctx):
     finally:
         got = _rename_via_gui(ctx, cno, before[0], 8.0)
         ctx.cur.execute("UPDATE taiwan_cain.charac_info SET charac_name=UNHEX(%s) WHERE charac_no=%s", (before[1], cno))
+        if view is not None:
+            _view_restore(ctx, mid, view)
+            ctx.ok("选角缓存还原后逐字节一致", _view_row(ctx, mid) == view)
         ctx.check("还原后字节与原值一致", _char_row(ctx, cno), before)
 
 
@@ -1059,10 +1172,10 @@ def clone_char(ctx):
         for no in orphans:
             errs += _drop_char(ctx, no, tabs)
         _delivery_clean(ctx, ids)
-        _view_restore(ctx, mid, view)
         _restore_ai(ctx, ai_before)
         got = _rename_via_gui(ctx, cno, orig[0], 10.0)
         ctx.cur.execute("UPDATE taiwan_cain.charac_info SET charac_name=UNHEX(%s) WHERE charac_no=%s", (orig[1], cno))
+        _view_restore(ctx, mid, view)
         ctx.ok("删克隆时每张表都删得掉", not errs, str(errs)[:200])
         ctx.ok("没有残留的新角色", not _new_chars_above(ctx, max_before),
                str(_new_chars_above(ctx, max_before)))

@@ -11,6 +11,8 @@ int  run_aff(Db *d, Str *sql, u64 *aff);
 int  run(Db *d, Str *sql);
 int  select1(Db *d, Str *sql, MyResult *r);
 int  db_account_online(Db *d, u32 mid, int *online, Err err);
+// Caller holds the offline account/character transaction. Only edits an existing slot.
+int  db_view_set_name(Db *d, u32 mid, u32 cno, Err err);
 // Quest SQL edits hold account/character locks until the whole edit commits.
 int  db_quest_write_begin(Db *d, const Charac *c, Err err);
 typedef struct { char token[33]; int rejected, inspect, version; u32 charac_no; } OnlineCommand;

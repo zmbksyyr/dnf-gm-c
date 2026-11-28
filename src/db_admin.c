@@ -636,7 +636,7 @@ typedef struct {
 } CharTab;
 
 static int char_tabs(Db *d, Vec *out, Err err);
-static int view_sync_char(Db *d, u32 mid, u32 cno, u32 template_no, Err err);
+static int view_sync_char(Db *d, u32 mid, u32 cno, u32 template_no, int name_only, Err err);
 
 // A character backup is generated as bounded DELETE/INSERT plus these session
 // settings. Do not execute DDL or transaction control inside its atomic restore.
@@ -833,7 +833,7 @@ int db_restore_sql(Db *d, const char *path, int *stmts, Err err) {
         if (!run(d, &cur)) { snprintf(err, ERRBUF, "第 %d 条：%s", n + 1, d->err); goto done; }
         n++;
     }
-    if (vmid && vcno && !view_sync_char(d, vmid, vcno, vcno, err)) goto done;
+    if (vmid && vcno && !view_sync_char(d, vmid, vcno, vcno, 0, err)) goto done;
     str_set(&q, "COMMIT");
     if (!run(d, &q)) {
         snprintf(err, ERRBUF, "提交失败，结果需核实：%s", d->err); goto done;
@@ -864,7 +864,7 @@ static void vec_free_strs(Vec *v) {
 
 // 把某个角色补回账号的槽位视图。缺槽的角色在 charac_info 里明明有行，
 // 客户端也画不出来（charac_count 还是旧的）——角色备份还原后必须补这一步。
-static int view_sync_char(Db *d, u32 mid, u32 cno, u32 template_no, Err err) {
+static int view_sync_char(Db *d, u32 mid, u32 cno, u32 template_no, int name_only, Err err) {
     Str s = {0};
     MyResult r = {0};
     str_catf(&s, "SELECT charac_name,job,grow_type,lev FROM taiwan_cain.charac_info "
@@ -882,11 +882,19 @@ static int view_sync_char(Db *d, u32 mid, u32 cno, u32 template_no, Err err) {
     str_clear(&s);
 
     // 现有视图（可能没有这一行）
-    str_catf(&s, "SELECT info FROM taiwan_cain.charac_view WHERE m_id=%u FOR UPDATE", mid);
+    str_catf(&s, "SELECT info,charac_count FROM taiwan_cain.charac_view WHERE m_id=%u FOR UPDATE", mid);
     Buf plain = {0};
     u8 prefix[4] = {0};
     int have = 0;
-    if (select1(d, &s, &r) && r.nrow) {
+    if (!select1(d, &s, &r)) {
+        snprintf(err, ERRBUF, "读取角色槽位失败：%s", d->err);
+        my_free(&r); str_free(&s); return 0;
+    }
+    // Newly created offline roles may not have a cached view yet. Renaming
+    // must not create slots with unknown game-owned fields.
+    if (name_only && !r.nrow) { my_free(&r); str_free(&s); return 1; }
+    u64 old_count = my_u64(&r, 0, 1, 0);
+    if (r.nrow) {
         const char *bp = my_text(&r, 0, 0);
         int bn = my_len(&r, 0, 0);
         if (bp && bn > 4) {
@@ -915,6 +923,7 @@ static int view_sync_char(Db *d, u32 mid, u32 cno, u32 template_no, Err err) {
     }
     for (int k = 0; k < nslot && t < 0; k++)
         if (rd32(plain.p + k * CV_SLOT) == cno) { t = k; existing = 1; }  // 已有槽：原地更新
+    if (name_only && !existing) { buf_free(&plain); return 1; }
     for (int k = 0; k < nslot && t < 0; k++) {
         int z = 1;
         for (int j = 0; j < CV_SLOT; j++)
@@ -941,9 +950,11 @@ static int view_sync_char(Db *d, u32 mid, u32 cno, u32 template_no, Err err) {
         while (nl && ((u8)name[nl] & 0xC0) == 0x80) nl--;
     }
     memcpy(slot + 4, name, nl);
-    slot[24] = (u8)job;
-    slot[25] = (u8)grow;
-    wr16(slot + 26, (u16)lev);
+    if (!name_only) {
+        slot[24] = (u8)job;
+        slot[25] = (u8)grow;
+        wr16(slot + 26, (u16)lev);
+    }
 
     Buf pk = {0};
     zlib_pack(plain.p, plain.n, &pk);
@@ -954,8 +965,9 @@ static int view_sync_char(Db *d, u32 mid, u32 cno, u32 template_no, Err err) {
     Str u = {0};
     str_cat(&u, "UPDATE taiwan_cain.charac_view SET `info`=");
     sql_lit(&u, (const char *)out.p, (int)out.n, 1);
-    str_catf(&u, ", `charac_count`=(SELECT COUNT(*) FROM taiwan_cain.charac_info"
-                 " WHERE `m_id`=%u AND `delete_flag`=0) WHERE `m_id`=%u", mid, mid);
+    if (!name_only) str_catf(&u, ", `charac_count`=(SELECT COUNT(*) FROM taiwan_cain.charac_info"
+                               " WHERE `m_id`=%u AND `delete_flag`=0)", mid);
+    str_catf(&u, " WHERE `m_id`=%u", mid);
     u64 aff = 0;
     int ok = run_aff(d, &u, &aff);
     if (ok && aff == 0) {
@@ -981,7 +993,7 @@ static int view_sync_char(Db *d, u32 mid, u32 cno, u32 template_no, Err err) {
         MyResult check = {0};
         ok = select1(d, &u, &check) && check.nrow == 1 && my_text(&check, 0, 0) &&
              (size_t)my_len(&check, 0, 0) == out.n && !memcmp(my_text(&check, 0, 0), out.p, out.n) &&
-             my_u64(&check, 0, 1, 0) == my_u64(&check, 0, 2, 1);
+             my_u64(&check, 0, 1, 0) == (name_only ? old_count : my_u64(&check, 0, 2, 1));
         my_free(&check);
         if (!ok) snprintf(err, ERRBUF, "角色槽位回读不一致，未提交");
     }
@@ -990,6 +1002,10 @@ static int view_sync_char(Db *d, u32 mid, u32 cno, u32 template_no, Err err) {
     buf_free(&pk);
     buf_free(&plain);
     return ok;
+}
+
+int db_view_set_name(Db *d, u32 mid, u32 cno, Err err) {
+    return view_sync_char(d, mid, cno, cno, 1, err);
 }
 
 // 按 m_id 归属的表必须手工列，不能自动发现：那一列只说明「属于某个账号」，
@@ -1475,7 +1491,7 @@ int db_clone_char(Db *d, const Charac *c, char *out_name, int cap, u32 *out_no,
 
     // The selected source can occupy any slot. Use the same validated writer
     // as character restore; a missing, corrupt or full view must abort cloning.
-    if (ok) ok = view_sync_char(d, c->mid, new_no, c->no, err);
+    if (ok) ok = view_sync_char(d, c->mid, new_no, c->no, 0, err);
 
     if (ok) ok = db_tx_commit(d, err);
     else db_tx_rollback(d);

@@ -1095,11 +1095,11 @@ int db_set_name(Db *d, const Charac *c, const char *name, Err err) {
     Str q = {0}, value = {0};
     MyResult r = {0};
     str_cat(&q, "SELECT COUNT(*) FROM information_schema.TABLES WHERE ENGINE='InnoDB' AND "
-        "((TABLE_SCHEMA='taiwan_cain' AND TABLE_NAME='charac_info') "
+        "((TABLE_SCHEMA='taiwan_cain' AND TABLE_NAME IN ('charac_info','charac_view')) "
         "OR (TABLE_SCHEMA='taiwan_login' AND TABLE_NAME='login_account_3'))");
-    int ok = select1(d, &q, &r) && my_u64(&r, 0, 0, 0) == 2;
+    int ok = select1(d, &q, &r) && my_u64(&r, 0, 0, 0) == 3;
     my_free(&r); str_clear(&q);
-    if (!ok) { snprintf(err, ERRBUF, "改名需要 InnoDB 角色和登录表，未写入"); goto finish; }
+    if (!ok) { snprintf(err, ERRBUF, "改名需要 InnoDB 角色、槽位和登录表，未写入"); goto finish; }
     // Hold the account row (or its gap) through commit. A UI offline snapshot
     // cannot prevent a login while this edit is queued or waiting on the role.
     str_cat(&q, "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ");
@@ -1132,6 +1132,8 @@ int db_set_name(Db *d, const Charac *c, const char *name, Err err) {
         ok = select1(d, &q, &r) && r.nrow == 1 && my_i64(&r, 0, 0, 0) == 1;
         if (!ok) snprintf(err, ERRBUF, "改名没有按原样落库，已回滚");
     }
+    my_free(&r);
+    if (ok) ok = db_view_set_name(d, c->mid, c->no, err);
     if (!ok) db_tx_rollback(d);
     else ok = db_tx_commit(d, err);
 finish:
