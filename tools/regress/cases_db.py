@@ -1230,7 +1230,8 @@ def _bubble_snapshot(ctx, cno, mid):
                      (acc,)),
         "coin": ctx.q1("SELECT coin FROM taiwan_cain_2nd.inventory WHERE charac_no=%s", (cno,)),
         "mails": ctx.q1("SELECT COUNT(*) FROM taiwan_cain_2nd.postal "
-                        "WHERE receive_charac_no=%s AND send_charac_name='泡点'", (cno,)),
+                        "WHERE receive_charac_no=%s AND BINARY send_charac_name=BINARY "
+                        "CONVERT(_latin1 0xE6B3A1E782B9 USING utf8)", (cno,)),
         "max_pid": ctx.q1("SELECT IFNULL(MAX(postal_id),0) FROM taiwan_cain_2nd.postal"),
         "max_lid": ctx.q1("SELECT IFNULL(MAX(letter_id),0) FROM taiwan_cain_2nd.letter"),
     }
@@ -1256,10 +1257,12 @@ def _bubble_restore(ctx, snap, cno, mid):
         ctx.cur.execute("UPDATE taiwan_cain_2nd.inventory SET coin=%s WHERE charac_no=%s",
                         (snap["coin"], cno))
     ctx.cur.execute("DELETE FROM taiwan_cain_2nd.postal "
-                    "WHERE postal_id>%s AND receive_charac_no=%s AND send_charac_name='泡点'",
+                    "WHERE postal_id>%s AND receive_charac_no=%s AND BINARY send_charac_name=BINARY "
+                    "CONVERT(_latin1 0xE6B3A1E782B9 USING utf8)",
                     (snap["max_pid"], cno))
     ctx.cur.execute("DELETE FROM taiwan_cain_2nd.letter "
-                    "WHERE letter_id>%s AND charac_no=%s AND send_charac_name='泡点'",
+                    "WHERE letter_id>%s AND charac_no=%s AND BINARY send_charac_name=BINARY "
+                    "CONVERT(_latin1 0xE6B3A1E782B9 USING utf8)",
                     (snap["max_lid"], cno))
     for table, counter in snap["counters"].items():
         if counter:
@@ -1315,7 +1318,8 @@ def bubble_rewards(ctx):
         time.sleep(14.0)
         cn1 = ctx.q1("SELECT coin FROM taiwan_cain_2nd.inventory WHERE charac_no=%s", (cno,)) or 0
         ml1 = ctx.q1("SELECT COUNT(*) FROM taiwan_cain_2nd.postal "
-                     "WHERE receive_charac_no=%s AND send_charac_name='泡点'", (cno,)) or 0
+                     "WHERE receive_charac_no=%s AND BINARY send_charac_name=BINARY "
+                     "CONVERT(_latin1 0xE6B3A1E782B9 USING utf8)", (cno,)) or 0
         ctx.ok("指定角色：复活币按间隔增加（至少 2 次）", cn1 - (snap["coin"] or 0) >= 2,
                "复活币 %s → %s" % (snap["coin"] or 0, cn1))
         ctx.ok("指定角色：泡点物品邮件按间隔插入（至少 2 封）", ml1 - (snap["mails"] or 0) >= 2,
