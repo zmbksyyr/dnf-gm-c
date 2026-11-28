@@ -590,6 +590,13 @@ static int quest_ready_available(void) {
     return g.char_ok && (!g.cur.online || (g.cur.online_caps & (1u<<10)));
 }
 
+static void quest_material_text(const QuestRow *r, Str *out) {
+    for (int k = 0; k < r->nneed; k++) {
+        const char *nm = pvf_item_name(&g.pvf, r->need_id[k]);
+        str_catf(out, "%s%s x%u", k ? "、" : "", nm && *nm ? nm : "?", r->need_cnt[k]);
+    }
+}
+
 static void quest_enrich(void) {
     if (!g.pvf_ok) {
         for (int i = 0; i < g.quests.n; i++) {
@@ -613,16 +620,19 @@ static void quest_enrich(void) {
         // 这里的 4 是三处数组共同的容量（QuestRow.need_id / QJob.purge_id / DCtx.send），
         // 现在靠 pvf.c:1399 的 `nitem < 4` 保证。夹一下，将来那边放宽了也不会直接越界。
         r->nneed = q.nitem > 4 ? 4 : q.nitem;
-        r->need[0] = 0;
         for (int k = 0; k < r->nneed; k++) {
             r->need_id[k] = q.item[k];
             r->need_cnt[k] = q.cnt[k];
-            const char *nm = pvf_item_name(&g.pvf, q.item[k]);
-            if (k) strncat(r->need, "、", sizeof(r->need) - strlen(r->need) - 1);
-            snprintf(r->need + strlen(r->need), sizeof(r->need) - strlen(r->need),
-                     "%s x%u", nm && *nm ? nm : "?", q.cnt[k]);
         }
-        if (!q.nitem) snprintf(r->need, sizeof(r->need), "—");
+        Str need = {0};
+        quest_material_text(r, &need);
+        if ((size_t)need.n >= sizeof(r->need)) {
+            int n = (int)sizeof(r->need) - 4;
+            while (n > 0 && ((u8)need.p[n] & 0xc0u) == 0x80u) n--;
+            memcpy(r->need, need.p, (size_t)n);
+            memcpy(r->need + n, "…", 4); // 摘要可省略，不能截断 UTF-8 字符。
+        } else snprintf(r->need, sizeof(r->need), "%s", q.nitem ? str_c(&need) : "—");
+        str_free(&need);
     }
 }
 
@@ -645,10 +655,14 @@ static int quest_work(void *ctx, Err err) {
                                  c->q.purge_id, c->q.purge ? c->q.purge_n : 0, err);
     }
     if (c->kind == D_QSEND) {
+        // 同一次补发共用事务：后面的材料失败不能留下前面已发出的邮件。
+        if (!db_tx_begin(&g.db, err)) return 0;
         for (int i = 0; i < c->send_n; i++)
-            if (!db_send_item_mail_ex(&g.db, &who, "GM", "任务材料补发", &c->send[i], 0, 0, err))
+            if (!db_send_item_mail_ex(&g.db, &who, "GM", "任务材料补发", &c->send[i], 0, 0, err)) {
+                db_tx_rollback(&g.db);
                 return 0;
-        return 1;
+            }
+        return db_tx_commit(&g.db, err);
     }
     return 0;
 }
@@ -773,8 +787,13 @@ static LRESULT quest_on(Page *p, UINT m, WPARAM wp, LPARAM lp) {
         }
         if (id == Q_SEND) {
             if (!r->nneed) { app_info("这个任务没有可补发的物品。"); return 0; }
-            if (!app_confirm(fmt_new("把任务所需材料 %s 邮件发给 %s？", r->need, g.cur.name)))
-                return 0;
+            Str prompt = {0};
+            str_cat(&prompt, "把任务所需材料 ");
+            quest_material_text(r, &prompt); // 确认时展示完整清单，不复用列表摘要。
+            str_catf(&prompt, " 邮件发给 %s？", g.cur.name);
+            int yes = app_confirm(str_c(&prompt));
+            str_free(&prompt);
+            if (!yes) return 0;
             dc.send_n = r->nneed;
             for (int k = 0; k < r->nneed; k++) {
                 GrantItem *g0 = &dc.send[k];
