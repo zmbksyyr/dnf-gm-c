@@ -253,7 +253,12 @@ int pvf_extract(const Pvf *p, const char *inner, const char *outer, Err err) {
     if (!lf) { snprintf(err, ERRBUF, "PVF 里没有 %s", inner); return 0; }
     Buf d = {0};
     if (!pvf_read(p, lf, &d)) { buf_free(&d); snprintf(err, ERRBUF, "读取 %s 失败", inner); return 0; }
-    int ok = file_write(outer, d.p, d.n);
+    if (lf->len_raw > d.n) {
+        buf_free(&d);
+        snprintf(err, ERRBUF, "文件 %s 的原始长度越界", inner);
+        return 0;
+    }
+    int ok = file_write(outer, d.p, lf->len_raw);
     if (!ok) snprintf(err, ERRBUF, "写入 %s 失败", outer);
     buf_free(&d);
     return ok;
