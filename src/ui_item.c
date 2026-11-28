@@ -307,7 +307,7 @@ static void item_bad_clear(void) {
         for (int i = 0; i < b->n; i++) {
             char why[48];
             const Item *it = &b->items[i];
-            if (!it || !item_bad(it, has_name, has_limit, NULL, why, sizeof(why))) continue;
+            if (!it || !item_bad(it, g.pvf_ok ? has_name : NULL, has_limit, NULL, why, sizeof(why))) continue;
             BadRow *r = VEC_ADD(&rows, BadRow);
             r->sub = sub;
             r->slot = i;
