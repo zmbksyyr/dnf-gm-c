@@ -324,6 +324,8 @@ static LRESULT pet_on(Page *p, UINT m, WPARAM wp, LPARAM lp) {
         pet_reload(p);
         return 0;
     }
+    if (LOWORD(wp) != P_RENAME && LOWORD(wp) != P_FULL &&
+        LOWORD(wp) != P_EXPIRE && LOWORD(wp) != P_DEL) return -1;
     PetRow *r = pet_sel();
     if (!r) return 0;
     switch (LOWORD(wp)) {
