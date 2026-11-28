@@ -792,9 +792,9 @@ static void query_do(void) {
             while (*a && *b && (unsigned char)*a == (unsigned char)*b) { a++; b++; }
             if (!*b) match = 1;
         }
-        if (!match) continue;
         char ids[16];
         fmt(ids, sizeof(ids), "%u", id);
+        if (!match && !strstr(ids, kw)) continue;
         const char *cells[4] = {ids, nm, "1", "双击加入发放队列"};
         ui_row_add(q_list, cells, 4, QROW(id, 1));
         hit++;
