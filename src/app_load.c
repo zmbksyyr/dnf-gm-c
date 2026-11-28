@@ -122,6 +122,7 @@ void app_load_poll(void) {
         }
     }
     g.char_ok = 1;
+    app_row_sync();                     // Roll back optimistic list/card fields after a rejected write.
     g.data_ver++;
     int used = 0;
     for (int i = 0; i < g.data.inv.n; i++)

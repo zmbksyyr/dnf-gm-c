@@ -1306,6 +1306,9 @@ def job_reject(ctx):
 
         ctx.check("改前职业下拉 = 库里的 job",
                   _wait_eq(lambda: _combo_sel(ctx, G_JOB), row0[3], 8.0), row0[3])
+        from .cases_encoding import _cell
+        lv = u.GetDlgItem(ctx.main, IDC_CHLIST)
+        list_before = _cell(ctx.proc.pid, lv, 0, 2)
         mark = _log_mark()
         ctx.ok("把职业下拉选到 %d 提交" % bad_job, _combo_pick(ctx, G_JOB, bad_job))
         hit = _wait_log(mark, ["设置职业", "失败"], 25.0)
@@ -1314,6 +1317,8 @@ def job_reject(ctx):
         ctx.ok("拒绝理由来自触发器（1644/R4）", "R4" in hit or "1644" in hit, hit)
         ctx.check("职业下拉退回库里的真值",
                   _wait_eq(lambda: _combo_sel(ctx, G_JOB), row0[3], 25.0), row0[3])
+        ctx.check("左栏职业退回写入前的真值",
+                  _cell(ctx.proc.pid, lv, 0, 2), list_before)
         ctx.ok("下拉没有停在没写进库的假值 %d 上" % bad_job,
                _combo_sel(ctx, G_JOB) != bad_job, "选中 %s" % (_combo_sel(ctx, G_JOB),))
         ctx.check("库里名字/等级/职业/觉醒都没被改", _char_fields(ctx, cno), row0)
