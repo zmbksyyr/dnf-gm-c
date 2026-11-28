@@ -120,6 +120,9 @@ int  db_save_blob(Db *d, const Charac *c, const char *table, const char *field,
 // UI page order: inventory, equipslot, creature, cargo, jewel, account cargo.
 // Owns the transaction; holds login and character locks through all selected writes.
 int  db_save_containers(Db *d, const Charac *c, const Buf packed[6], u32 mask, Err err);
+// 清理确认期间数据可能变化：在同一事务锁内核对完整扫描快照后再写。
+int  db_save_containers_checked(Db *d, const Charac *c, const Buf packed[6], u32 mask,
+                                const Blob expected[6], Err err);
 
 // 基础信息
 int  db_set_name(Db *d, const Charac *c, const char *name, Err err);

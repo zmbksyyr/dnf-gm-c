@@ -252,6 +252,26 @@ typedef struct {
     char why[48];
 } BadRow;
 
+typedef struct {
+    Charac who;
+    Blob before[6];
+    Buf packed[6];
+    u32 mask;
+} BadCtx;
+
+static void bad_free(BadCtx *c) {
+    if (!c) return;
+    for (int p = 0; p < 6; p++) { blob_free(&c->before[p]); buf_free(&c->packed[p]); }
+    free(c);
+}
+
+static int bad_work(void *ctx, Err err) {
+    BadCtx *c = *(BadCtx **)ctx;
+    int ok = db_save_containers_checked(&g.db, &c->who, c->packed, c->mask, c->before, err);
+    bad_free(c);
+    return ok;
+}
+
 // 名字是否存在的判定交给 PVF，未加载时退化成只查结构
 static int has_name(u32 id, void *ctx) {
     (void)ctx;
@@ -297,6 +317,9 @@ static int item_writable(void) {
 
 static void item_bad_clear(void) {
     if (!item_writable()) return;
+    BadCtx *job = (BadCtx *)xalloc(sizeof(*job));
+    memset(job, 0, sizeof(*job));
+    job->who = g.cur;
     Vec rows;
     vec_init(&rows, sizeof(BadRow));
     int loaded = 0;
@@ -304,6 +327,7 @@ static void item_bad_clear(void) {
         Blob *b = app_page_blob(sub);
         if (!b || !b->ok) continue;
         loaded++;
+        int first = rows.n;
         for (int i = 0; i < b->n; i++) {
             char why[48];
             const Item *it = &b->items[i];
@@ -314,16 +338,35 @@ static void item_bad_clear(void) {
             r->id = item_id(it);
             snprintf(r->why, sizeof(r->why), "%s", why);
         }
+        if (rows.n == first) continue;
+        Blob *before = &job->before[sub];
+        *before = *b;
+        before->items = (Item *)xalloc((size_t)b->n * sizeof(Item));
+        memcpy(before->items, b->items, (size_t)b->n * sizeof(Item));
+        Blob clean = *before;
+        clean.items = (Item *)xalloc((size_t)b->n * sizeof(Item));
+        memcpy(clean.items, before->items, (size_t)b->n * sizeof(Item));
+        for (int j = first; j < rows.n; j++)
+            memset(&clean.items[VEC_AT(&rows, BadRow, j)->slot], 0, sizeof(Item));
+        int packed = blob_pack(&clean, &job->packed[sub]);
+        blob_free(&clean);
+        if (!packed) {
+            vec_free(&rows); bad_free(job);
+            app_info("容器打包失败，未清理。"); return;
+        }
+        job->mask |= 1u << sub;
     }
     if (!rows.n) {
         app_info(fmt_new("已扫描 %d 个容器，没有发现错误物品。", loaded));
         vec_free(&rows);
+        bad_free(job);
         return;
     }
 
     HWND d = ui_dlg_new(g_main, "清除错误物品", 560, 430, bad_proc, NULL);
     if (!d) {
         vec_free(&rows);
+        bad_free(job);
         return;
     }
     char head[160];
@@ -356,34 +399,21 @@ static void item_bad_clear(void) {
     int ok = ui_dlg_run(d, g_main);
     if (!ok) {
         vec_free(&rows);
+        bad_free(job);
         return;
     }
-    Item z;
-    memset(&z, 0, sizeof(z));
-    u32 pages = 0;
-    // 先确认能写，再动内存快照：否则界面显示已清空、库里一字未改
-    if (!item_writable() || g.cur.online) {
-        vec_free(&rows);
-        return;
-    }
-    for (int i = 0; i < rows.n; i++) {
-        BadRow *r = VEC_AT(&rows, BadRow, i);
-        Blob *b = app_page_blob(r->sub);
-        if (b && b->ok && r->slot >= 0 && r->slot < b->n) b->items[r->slot] = z;
-        pages |= 1u << r->sub;
-    }
-    int n = rows.n;
     vec_free(&rows);
-    // 一次扫描可能跨多个容器：逐页排入写队列，200ms 后的合并写会一起落盘
-    int refused = 0;
-    for (int sub = 0; sub < 6; sub++)
-        if ((pages & (1u << sub)) && !app_pending_page(sub)) refused = 1;
-    if (refused) {
-        app_reload();               // 快照已改脏，从库里重读覆盖
+    // 确认框期间的刷新不能换掉扫描快照；作业直接接管它，不进入可丢弃的写队列。
+    if (!item_writable()) { bad_free(job); return; }
+    if (!app_act_idle() || g.job_act.state != 0) {
+        bad_free(job);
+        app_info("还有操作未完成，请稍候再清理。");
         return;
     }
-    item_reload(NULL);
-    app_status("已清空 %d 处错误物品 · 正在写库", n);
+    u32 mask = job->mask;
+    if (!app_act("清除错误物品", bad_work, &job)) { bad_free(job); return; }
+    g.write_mask = mask;                  // 清理完成前阻止其他容器编辑复用旧快照。
+    app_reload();                         // 排在清理作业后，无论成败都从库里重读。
 }
 
 static void item_reload(Page *p) {

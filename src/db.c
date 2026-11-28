@@ -1001,7 +1001,8 @@ int db_save_blob(Db *d, const Charac *c, const char *table, const char *field,
     return 1;
 }
 
-int db_save_containers(Db *d, const Charac *c, const Buf packed[6], u32 mask, Err err) {
+static int save_containers(Db *d, const Charac *c, const Buf packed[6], u32 mask,
+                           const Blob expected[6], Err err) {
     static const char *const tables[6] = {
         "taiwan_cain_2nd.inventory", "taiwan_cain_2nd.inventory", "taiwan_cain_2nd.inventory",
         "taiwan_cain_2nd.charac_inven_expand", "taiwan_cain_2nd.charac_inven_expand", "taiwan_cain.account_cargo"
@@ -1043,12 +1044,35 @@ int db_save_containers(Db *d, const Charac *c, const Buf packed[6], u32 mask, Er
         if (!ok) snprintf(err, ERRBUF, "容器未写入：角色不存在、已删除或账号归属变化");
         my_free(&r); str_clear(&q);
     }
-    for (int p = 0; ok && p < 6; p++) if (mask & (1u << p))
-        ok = db_save_blob(d, c, tables[p], fields[p], packed[p].p, packed[p].n, err);
+    for (int p = 0; ok && p < 6; p++) if (mask & (1u << p)) {
+        if (expected) {
+            const char *keycol = p == 5 ? "m_id" : "charac_no";
+            u32 key = p == 5 ? c->mid : c->no;
+            Blob current = {0};
+            str_catf(&q, "SELECT %s FROM %s WHERE %s=%u FOR UPDATE", fields[p], tables[p], keycol, key);
+            ok = select1(d, &q, &r) && r.nrow == 1 && my_text(&r, 0, 0) && expected[p].ok &&
+                blob_unpack(my_text(&r, 0, 0), (size_t)my_len(&r, 0, 0), &current, err) &&
+                current.n == expected[p].n && !memcmp(current.prefix, expected[p].prefix, 4) &&
+                !memcmp(current.items, expected[p].items, (size_t)current.n * sizeof(Item));
+            blob_free(&current); my_free(&r); str_clear(&q);
+            if (!ok) snprintf(err, ERRBUF, "容器数据已变化，未清理；请重新扫描");
+        }
+        if (ok) ok = db_save_blob(d, c, tables[p], fields[p], packed[p].p, packed[p].n, err);
+    }
     if (!ok) db_tx_rollback(d);
     else ok = db_tx_commit(d, err);
 finish:
     my_free(&r); str_free(&q); return ok;
+}
+
+int db_save_containers(Db *d, const Charac *c, const Buf packed[6], u32 mask, Err err) {
+    return save_containers(d, c, packed, mask, NULL, err);
+}
+
+int db_save_containers_checked(Db *d, const Charac *c, const Buf packed[6], u32 mask,
+                                const Blob expected[6], Err err) {
+    if (!expected) { snprintf(err, ERRBUF, "缺少清理扫描快照，未写入"); return 0; }
+    return save_containers(d, c, packed, mask, expected, err);
 }
 
 // ---------------- 基础信息 ----------------
