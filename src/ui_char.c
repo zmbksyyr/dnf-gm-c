@@ -373,7 +373,7 @@ static void on_char_dump(void) {
     char path[MAX_PATH];
     db_backup_char_path(path, sizeof(path), &g.cur);
     if (!app_confirm(fmt_new("备份角色「%s」(%u) 到\n%s？\n\n"
-                             "含背包/装备/时装/宠物/技能/任务等 15 张表。",
+                             "含背包/装备/时装/宠物/技能/任务等角色及账号关联数据。",
                              g.cur.name, g.cur.no, path)))
         return;
     app_status("正在备份角色…");
