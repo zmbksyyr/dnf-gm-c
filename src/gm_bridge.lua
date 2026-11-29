@@ -428,7 +428,10 @@ local function sync_events(rows,observed)
     local supported,types={},{}
     for id=1,165 do
         local ptr=ffi.C.DNF_GM_RepeatEvent(manager,id)
-        if ptr~=nil then supported[id]=ptr;types[#types+1]=tostring(id) end
+        if ptr~=nil then
+            supported[id]=ptr
+            if not ffi.C.DNF_GM_FilterEvent(id) then types[#types+1]=tostring(id) end
+        end
     end
     local desired,error,ended={},'',false
     for _,row in ipairs(rows) do
