@@ -883,7 +883,6 @@ void app_row_sync(void) {
 // （job 线程直接写 g.cur/g.data/g.chars 与 UI 线程的绘制/遍历是 use-after-free 竞态）
 static Charac          s_sync_c;
 static CharData        s_sync_d;
-static int             s_sync_same;
 static volatile LONG   s_sync_want;
 
 int app_sync_char(void) {
@@ -904,17 +903,20 @@ int app_sync_char(void) {
     c.online = g.cur.online;               // 在线状态归轮询管，别被这次快照覆盖回去
 
     // 结果暂存，由 UI 线程在 job_poll 后应用
-    s_sync_same = same_char(&old_c, &c) && same_form(&old_d, &d) && same_rest(&old_d, &d);
+    int same = same_char(&old_c, &c) && same_form(&old_d, &d) && same_rest(&old_d, &d);
     s_sync_c = c;
     s_sync_d = d;    // 标量换成真值；blob 指针没变（d 本来就是 g.data 的浅拷贝）
     InterlockedExchange(&s_sync_want, 1);
-    return s_sync_same;
+    return same;
 }
 
 // UI 线程调用：把写后校验的结果搬到 g.*（在 app_tick 的 job_poll 之后）
 void app_sync_apply(void) {
     if (!InterlockedExchange(&s_sync_want, 0)) return;
-    if (s_sync_same) {
+    // 数据库已执行当前动作，界面还包含队列中的后续改动。按同一队列投影后比较，
+    // 避免将正确的中间余额误判为写入失败，也避免覆盖尚未执行的意图。
+    page_gm_project_pending(&s_sync_c, &s_sync_d);
+    if (same_char(&g.cur, &s_sync_c) && same_form(&g.data, &s_sync_d) && same_rest(&g.data, &s_sync_d)) {
         app_row_sync();                    // 写入跟预期一致：界面一个字都不用动
         return;
     }

@@ -177,6 +177,7 @@ void page_quest_create(Page *p);
 void page_event_create(Page *p);
 void page_gm_create(Page *p);
 void page_gm_pump(void);                // 把 GM 页排队的写入往前推（每 tick 调，与是否可见无关）
+void page_gm_project_pending(Charac *who, CharData *data); // UI 线程：回读快照叠加本角色待执行意图
 void page_bubble_create(Page *p);
 void page_bubble_pump(void);            // 泡点状态行（倒计时/上次结算）跟着 tick 刷
 void page_ban_create(Page *p);

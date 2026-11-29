@@ -516,6 +516,47 @@ def gm_queue_four(ctx):
         snap.restore()
 
 
+@core.case("gm.queue_projected_readback", needs=("gui", "db"), group="always",
+           desc="写入被锁住时排队混合增量：逐笔回读保留后续意图，余额正确且不误报校验失败")
+def gm_queue_projected_readback(ctx):
+    from .cases_char import _log_mark, _log_since, _select_char as select_by_name
+    cno = _prep(ctx)
+    if not cno:
+        return
+    mid = _mid(ctx, cno)
+    snap = Snap(ctx)
+    try:
+        if not _offline(ctx, mid):
+            return
+        snap.take("taiwan_cain_2nd.inventory", "charac_no", cno, ("money", "coin"))
+        snap.take("taiwan_billing.cash_cera", "account", mid, ("cera",))
+        snap.take("taiwan_billing.cash_cera_point", "account", mid, ("cera_point",))
+        ctx.cur.execute("UPDATE taiwan_cain_2nd.inventory SET money=123456,coin=21 WHERE charac_no=%s", (cno,))
+        ctx.cur.execute("INSERT INTO taiwan_billing.cash_cera(account,cera) VALUES(%s,3210) "
+                        "ON DUPLICATE KEY UPDATE cera=3210", (str(mid),))
+        ctx.cur.execute("INSERT INTO taiwan_billing.cash_cera_point(account,cera_point) VALUES(%s,2220) "
+                        "ON DUPLICATE KEY UPDATE cera_point=2220", (str(mid),))
+        name = core.game_text(ctx.q1("SELECT charac_name FROM taiwan_cain.charac_info WHERE charac_no=%s", (cno,)))
+        if not ctx.ok("选中队列测试角色", select_by_name(ctx, name)):
+            return
+        mark = _log_mark()
+        with _lock(("taiwan_billing.cash_cera",)):
+            core.press(ctx.ctl(G_QADD + 4), 0.05)
+            ctx.ok("首笔写入确实等待数据库锁", _blocked(ctx, "cash_cera")[0])
+            for offset in (4, 5, 1, 2, 4, 2):
+                core.press(ctx.ctl(G_QADD + offset), 0.05)
+        ctx.check("排队点券三次累加", _until(lambda: _cera(ctx, mid), 33210), 33210)
+        ctx.check("排队赠送点券独立累加", _until(lambda: ctx.q1(
+            "SELECT cera_point FROM taiwan_billing.cash_cera_point WHERE account=%s", (str(mid),)), 12220), 12220)
+        ctx.check("混合队列金币累加", _until(lambda: _money(ctx, cno), 10123456), 10123456)
+        ctx.check("混合队列复活币两次累加", _until(lambda: _coin(ctx, cno), 221), 221)
+        ctx.ok("七条操作均完成", core.wait_until(lambda: _log_since(mark).count(" 完成") == 7, 12.0, 0.1))
+        ctx.ok("正确中间余额不触发写后校验警告", "写后校验：" not in _log_since(mark), _log_since(mark))
+        ctx.shot("queue_projected_readback")
+    finally:
+        snap.restore()
+
+
 # ================================================================ 刷新与缓存
 @core.case("gm.online_stale", needs=("gui", "db"), group="always",
            desc="界面仍显示离线时出现在线标记：游戏端不能确认当前角色则拒绝改金币")

@@ -221,33 +221,35 @@ static void gm_drop(void) {
     s_scan_open = 0;
 }
 
-// 先把值写进内存快照，再排进队列。
-// 快照是表单和左栏的唯一数据源：不先更新它，左栏那一行要等写库完成才变，
-// 中间几百毫秒里列表还写着旧等级，看着像点了没反应。写入成功由 app_sync_char
-// 回读校验校正（一致时什么都不做），失败则由 app_reload 整段重读回滚。
-static void gm_apply(int kind, const Ctx *c) {
+// 同一份投影用于即时显示和写后回读：库只完成了队首，界面还包含后续意图。
+static void gm_project(Charac *who, CharData *data, int kind, const Ctx *c) {
     switch (kind) {
-        case K_LEV: g.cur.lev = c->i1; break;
-        case K_JOB: g.cur.job = c->i1; g.cur.grow = c->i2; break;
-        case K_RENAME: snprintf(g.cur.name, sizeof(g.cur.name), "%s", c->s); break;
-        case K_MONEY: g.data.money = c->i1 ? g.data.money+c->u1 : c->u1; break;
-        case K_COIN: g.data.coin = c->i1 ? g.data.coin+c->u1 : c->u1; break;
+        case K_LEV: who->lev = c->i1; break;
+        case K_JOB: who->job = c->i1; who->grow = c->i2; break;
+        case K_RENAME: snprintf(who->name, sizeof(who->name), "%s", c->s); break;
+        case K_MONEY: data->money = c->i1 ? data->money+c->u1 : c->u1; break;
+        case K_COIN: data->coin = c->i1 ? data->coin+c->u1 : c->u1; break;
         case K_CERA:
-            if (c->i2 & 1) g.data.cera = c->i1 ? g.data.cera + c->u1 : c->u1;
-            if (c->i2 & 2) g.data.cera_point = c->i1 ? g.data.cera_point + c->u2 : c->u2;
+            if (c->i2 & 1) data->cera = c->i1 ? data->cera + c->u1 : c->u1;
+            if (c->i2 & 2) data->cera_point = c->i1 ? data->cera_point + c->u2 : c->u2;
             break;
-        case K_ACCM: g.data.account_money = c->u1; break;
-        case K_VIP: snprintf(g.data.vip, sizeof(g.data.vip), "%s", c->s); break;
+        case K_ACCM: data->account_money = c->u1; break;
+        case K_VIP: snprintf(data->vip, sizeof(data->vip), "%s", c->s); break;
         case K_PVP:
-            g.data.pvp_grade = c->i1;
-            g.data.pvp_win = c->i2;
-            g.data.pvp_point = c->i3;
+            data->pvp_grade = c->i1;
+            data->pvp_win = c->i2;
+            data->pvp_point = c->i3;
             break;
         default: break;
     }
-    // 左栏那一行也立刻跟上：别的字段（金币/点券）只在表单里，改名/等级/职业
-    // 却是列表和卡片上看得见的，晚几百毫秒更新会显得"点了没反应"
-    app_row_sync();
+}
+
+void page_gm_project_pending(Charac *who, CharData *data) {
+    for (int i = 0; i < s_gmq_n; i++) {
+        const Ctx *c = &s_gmq[i];
+        if (c->cno == who->no && c->mid == who->mid)
+            gm_project(who, data, c->kind, c);
+    }
 }
 
 static void gm_push(int kind, const Ctx *c) {
@@ -256,7 +258,8 @@ static void gm_push(int kind, const Ctx *c) {
         gm_refill();                        // 队列满：界面也退回库里的值，别留着假数据
         return;
     }
-    gm_apply(kind, c);
+    gm_project(&g.cur, &g.data, kind, c);
+    app_row_sync();
     s_gmq[s_gmq_n] = *c;
     s_gmq[s_gmq_n].kind = kind;
     s_gmq[s_gmq_n].cno = g.cur.no;     // 归属：排队期间用户可能已经切了角色
