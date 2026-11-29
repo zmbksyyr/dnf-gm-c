@@ -36,6 +36,11 @@ local database_work = function(encoded)
             {version=11, suffix='v11', operations="'ready_quest'"},
         }
         if cfg.owner == '' then
+            exec([[CREATE TABLE IF NOT EXISTS dnf_gm_event_hosts_v1 (
+                channel_no INT UNSIGNED PRIMARY KEY, owner CHAR(32) CHARACTER SET ascii NOT NULL,
+                event_types VARCHAR(700) CHARACTER SET ascii NOT NULL,
+                observed DATETIME(6) NOT NULL, seen DATETIME(6) NOT NULL,
+                error VARCHAR(80) CHARACTER SET ascii NOT NULL) ENGINE=InnoDB]])
             for _, queue in ipairs(queues) do
                 local extra_columns = queue.version==3 and [[
                     before_used INT UNSIGNED NULL, before_premium INT UNSIGNED NULL,
@@ -214,7 +219,22 @@ local database_work = function(encoded)
                 if changed == 1 then req.version=queue.version; commands[#commands+1] = req end
             end
         end
-        return {owner=cfg.owner, commands=commands}
+        if cfg.event_ack then
+            local ack=cfg.event_ack
+            assert(ack.observed:match('^[%d%-:%. ]+$') and ack.types:match('^[%d,]*$') and
+                   ack.error:match('^[a-z_]*$'),'GM activity acknowledgement invalid')
+            exec(string.format([[INSERT INTO dnf_gm_event_hosts_v1 VALUES(%d,%s,'%s','%s',NOW(6),'%s')
+                ON DUPLICATE KEY UPDATE owner=VALUES(owner),event_types=VALUES(event_types),
+                observed=VALUES(observed),seen=VALUES(seen),error=VALUES(error)]],
+                cfg.channel,owner,ack.types,ack.observed,ack.error))
+        end
+        -- Capture the database clock before reading. GM's write barrier waits
+        -- for a later snapshot to be applied on the game thread and acknowledged.
+        local observed=rows("SELECT DATE_FORMAT(NOW(6),'%Y-%m-%d %H:%i:%s.%f') AS stamp")[1].stamp
+        local events=rows(string.format([[SELECT log_id,event_type,parameter1,parameter2,end_time
+            FROM dnf_event_log WHERE server_id IN (0,%d) AND start_time<=UNIX_TIMESTAMP()
+            AND (end_time=0 OR end_time>UNIX_TIMESTAMP()) ORDER BY start_time,log_id]],cfg.channel//1000))
+        return {owner=cfg.owner, commands=commands, events=events, observed=observed}
     end)
     if db then db:close() end
     if env then env:close() end
@@ -293,6 +313,12 @@ bool DNF_GM_QuestCondition(const char *,int);
 bool DNF_GM_GetQuestFlag(CUser *);
 void DNF_GM_SetQuestFlag(CUser *,bool);
 void DNF_GM_QuestAction(CUser *,int,int,int,int);
+extern void *DNF_GM_EventManager;
+void *DNF_GM_RepeatEvent(void *,int);
+bool DNF_GM_FilterEvent(int);
+bool DNF_GM_EventStart(void *,int,unsigned int);
+bool DNF_GM_EventEnd(void *,int);
+void DNF_GM_EventBroadcast(void *);
 ]]
 symbols.alias('DNF_GM_GetCoin', '_ZNK10CInventory7GetCoinEv')
 symbols.alias('DNF_GM_SetCoin', '_ZN10CInventory7SetCoinEj')
@@ -353,6 +379,12 @@ symbols.alias('DNF_GM_QuestCondition','_ZN9UserQuest21check_quest_conditionEi')
 symbols.alias('DNF_GM_GetQuestFlag','_ZN5CUser14getGmQuestFlagEv')
 symbols.alias('DNF_GM_SetQuestFlag','_ZN5CUser14setGmQuestFlagEb')
 symbols.alias('DNF_GM_QuestAction','_ZN5CUser12quest_actionEiiii')
+symbols.alias('DNF_GM_EventManager','_ZN10GlobalData15s_event_managerE')
+symbols.alias('DNF_GM_RepeatEvent','_ZN13CEventManager14GetRepeatEventEi')
+symbols.alias('DNF_GM_FilterEvent','_Z11filterEventi')
+symbols.alias('DNF_GM_EventStart','_ZN13CEventManager17TriggerEventStartEi10Word_Param')
+symbols.alias('DNF_GM_EventEnd','_ZN13CEventManager15TriggerEventEndEi')
+symbols.alias('DNF_GM_EventBroadcast','_ZN13CEventManager18BroadcastEventInfoEv')
 
 local function inventory_weight(ptr,write)
     local data=write and ffi.C.DNF_GM_PropertiesWrite(ptr) or ffi.C.DNF_GM_PropertiesRead(ptr)
@@ -389,7 +421,52 @@ local function level_skill_points(ptr,before,after,manager)
     return points
 end
 
-local state = {owner='', receipts={}, busy=false, billing={}}
+local state = {owner='', receipts={}, busy=false, billing={}, events={}}
+local function sync_events(rows,observed)
+    local manager=ffi.C.DNF_GM_EventManager
+    if manager==nil then return end
+    local supported,types={},{}
+    for id=1,165 do
+        local ptr=ffi.C.DNF_GM_RepeatEvent(manager,id)
+        if ptr~=nil then supported[id]=ptr;types[#types+1]=tostring(id) end
+    end
+    local desired,error,ended={},'',false
+    for _,row in ipairs(rows) do
+        local id,p1,p2=tonumber(row.event_type),tonumber(row.parameter1),tonumber(row.parameter2)
+        if not supported[id] or p1<0 or p1>65535 or p2<0 or p2>65535 then
+            error='unsupported_event_or_parameter'
+        elseif not ffi.C.DNF_GM_FilterEvent(id) then
+            desired[id]={p1=p1,p2=p2,permanent=tonumber(row.end_time)==0}
+        end
+    end
+    -- Only end events previously taken from this database. Events started by
+    -- the game itself, without a corresponding DB row, remain under its control.
+    for id in pairs(state.events) do
+        if not desired[id] then
+            if ffi.C.DNF_GM_EventEnd(manager,id) then state.events[id]=nil;ended=true
+            else error='event_end_failed' end
+        end
+    end
+    for id,want in pairs(desired) do
+        local old=state.events[id]
+        if not old or old.p1~=want.p1 or old.p2~=want.p2 then
+            -- Boot has already loaded permanent rows. Adopt them without
+            -- repeating StartEvent's possible rewards or other side effects.
+            local boot=not state.event_ack and want.permanent and
+                       ffi.cast('const unsigned char *',supported[id])[8]~=0
+            -- i386 passes Word_Param as one stack word, low/high uint16.
+            -- DP2's FFI cannot call a by-value struct; the packed uint32 has
+            -- the identical ABI used by Inter_TriggerEventStart::dispatch_sig.
+            if boot or ffi.C.DNF_GM_EventStart(manager,id,want.p1+want.p2*65536) then
+                state.events[id]=want
+            else error='event_start_failed' end
+        end
+    end
+    -- The original TriggerEventEnd broadcasts before EndEvent clears its
+    -- flag. Send the completed state so connected clients remove the event.
+    if ended then ffi.C.DNF_GM_EventBroadcast(manager) end
+    state.event_ack={observed=observed,types=table.concat(types,','),error=error}
+end
 local worker = uv.new_work(function(encoded)
     package.path='/dp2/lua/?.lua;/dp2/lua/?/init.lua;'..package.path
     return assert(loadfile('/dp2/dnf-gm-online.lua'))('worker')(encoded)
@@ -407,6 +484,7 @@ end,function(encoded)
     state.error = nil
     state.owner = decoded.result.owner
     state.receipts = {}
+    if decoded.result.events then sync_events(decoded.result.events,decoded.result.observed) end
     for _, req in ipairs(decoded.result.commands) do
         local receipt = {token=req.token,version=req.version,state='rejected',note='wrong_active_character'}
         local ptr = world.FindUserByAcc(tonumber(req.m_id))
@@ -707,7 +785,7 @@ state.timer:start(100,500,function()
             table.remove(state.billing,i)
         end
     end
-    config.owner,config.receipts = state.owner,state.receipts
+    config.owner,config.receipts,config.event_ack = state.owner,state.receipts,state.event_ack
     state.busy = true
     worker:queue(json.encode(config))
 end)

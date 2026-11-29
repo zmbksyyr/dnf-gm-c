@@ -64,10 +64,71 @@ int db_list_event_info(Db *d, Vec *out, Err err) {
     return 1;
 }
 
+typedef struct { u32 channel; char owner[33]; } EventHost;
+
+static int event_hosts(Db *d, u32 type, Vec *hosts, Err err) {
+    Str s={0}; MyResult r={0};
+    str_cat(&s,"SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA='d_taiwan' "
+               "AND TABLE_NAME='dnf_gm_event_hosts_v1'");
+    int ok=select1(d,&s,&r);
+    int installed=ok && my_u64(&r,0,0,0)==1;
+    my_free(&r);str_clear(&s);
+    if(ok && installed) {
+        str_catf(&s,"SELECT channel_no,owner,%u=0 OR FIND_IN_SET('%u',event_types)>0 "
+            "FROM d_taiwan.dnf_gm_event_hosts_v1 WHERE seen>DATE_SUB(NOW(6),INTERVAL 5 SECOND)",type,type);
+        ok=select1(d,&s,&r);
+        if(ok) for(int i=0;i<r.nrow;i++) {
+            if(!my_u64(&r,i,2,0)) {
+                snprintf(err,ERRBUF,"频道 %u 的原游戏不支持活动 %u，未写入",(u32)my_u64(&r,i,0,0),type);
+                my_free(&r);str_free(&s);return 0;
+            }
+            EventHost *h=VEC_ADD(hosts,EventHost);
+            h->channel=(u32)my_u64(&r,i,0,0);cp_text(h->owner,sizeof(h->owner),&r,i,1);
+        }
+    }
+    my_free(&r);str_free(&s);
+    if(!ok) snprintf(err,ERRBUF,"无法检查活动桥接：%s",d->err);
+    else if(!hosts->n) snprintf(err,ERRBUF,"游戏端活动桥接未就绪，未写入；请部署新版 GM 桥接并启动游戏");
+    return ok && hosts->n>0;
+}
+
+static int event_wait(Db *d, const Vec *hosts, Err err) {
+    Str s={0};MyResult r={0};char barrier[40]={0};
+    str_cat(&s,"SELECT NOW(6)");
+    int ok=select1(d,&s,&r);
+    if(ok) cp_text(barrier,sizeof(barrier),&r,0,0);
+    my_free(&r);str_clear(&s);
+    ULONGLONG deadline=GetTickCount64()+15000;
+    while(ok && GetTickCount64()<deadline) {
+        int confirmed=0;
+        for(int i=0;i<hosts->n;i++) {
+            const EventHost *h=VEC_AT(hosts,EventHost,i);
+            str_catf(&s,"SELECT error FROM d_taiwan.dnf_gm_event_hosts_v1 WHERE channel_no=%u "
+                "AND owner='%s' AND seen>DATE_SUB(NOW(6),INTERVAL 5 SECOND) AND observed>='%s'",
+                h->channel,h->owner,barrier);
+            ok=select1(d,&s,&r);str_clear(&s);
+            if(ok && r.nrow) {
+                const char *error=my_text(&r,0,0);
+                if(error && *error) {
+                    snprintf(err,ERRBUF,"配置已写入，频道 %u 未确认活动生效：%s",h->channel,error);
+                    my_free(&r);str_free(&s);return 0;
+                }
+                confirmed++;
+            }
+            my_free(&r);
+            if(!ok) break;
+        }
+        if(ok && confirmed==hosts->n) {str_free(&s);return 1;}
+        if(ok) Sleep(100);
+    }
+    snprintf(err,ERRBUF,"活动配置已写入，游戏端确认%s；请核对活动状态",ok?"超时":"失败");
+    str_free(&s);return 0;
+}
+
 int db_add_event(Db *d, u32 type, i64 p1, i64 p2, int days, Err err) {
-    // event_type 是 TINYINT UNSIGNED；非严格 SQL 模式会把超范围编号截成 255。
-    if (!type || type > 255) {
-        snprintf(err, ERRBUF, "活动编号须在 1~255 范围内");
+    // 原版 GetRepeatEvent 仅接受 0..165，Word_Param 是两个 uint16。
+    if (!type || type > 165 || p1<0 || p1>65535 || p2<0 || p2>65535) {
+        snprintf(err, ERRBUF, "原游戏活动编号须在 1~165 范围内，两个参数须在 0~65535 范围内");
         return 0;
     }
     long st_t = 0, et_t = 0;
@@ -79,6 +140,8 @@ int db_add_event(Db *d, u32 type, i64 p1, i64 p2, int days, Err err) {
         st_t = (long)now;
         et_t = (long)now + (long)days * 86400L;
     }
+    Vec hosts={0};vec_init(&hosts,sizeof(EventHost));
+    if(!event_hosts(d,type,&hosts,err)) {vec_free(&hosts);return 0;}
     Str s = {0};
     str_catf(&s,
              "INSERT INTO d_taiwan.dnf_event_log "
@@ -87,6 +150,8 @@ int db_add_event(Db *d, u32 type, i64 p1, i64 p2, int days, Err err) {
     int ok = run(d, &s);
     str_free(&s);
     if (!ok) snprintf(err, ERRBUF, "%s", d->err);
+    else ok=event_wait(d,&hosts,err);
+    vec_free(&hosts);
     return ok;
 }
 
@@ -109,20 +174,28 @@ int db_add_event_info(Db *d, u32 id, const char *name, const char *explain, Err 
 }
 
 int db_clear_events(Db *d, Err err) {
+    Vec hosts={0};vec_init(&hosts,sizeof(EventHost));
+    if(!event_hosts(d,0,&hosts,err)) {vec_free(&hosts);return 0;}
     Str s = {0};
     str_cat(&s, "DELETE FROM d_taiwan.dnf_event_log");
     int ok = run(d, &s);
     str_free(&s);
     if (!ok) snprintf(err, ERRBUF, "%s", d->err);
+    else ok=event_wait(d,&hosts,err);
+    vec_free(&hosts);
     return ok;
 }
 
 int db_del_event(Db *d, u64 log_id, Err err) {
+    Vec hosts={0};vec_init(&hosts,sizeof(EventHost));
+    if(!event_hosts(d,0,&hosts,err)) {vec_free(&hosts);return 0;}
     Str s = {0};
     str_catf(&s, "DELETE FROM d_taiwan.dnf_event_log WHERE log_id=%llu", (unsigned long long)log_id);
     int ok = run(d, &s);
     str_free(&s);
     if (!ok) snprintf(err, ERRBUF, "%s", d->err);
+    else ok=event_wait(d,&hosts,err);
+    vec_free(&hosts);
     return ok;
 }
 

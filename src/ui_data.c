@@ -884,7 +884,7 @@ void page_quest_create(Page *p) {
 enum { L_TEXT = PAGE_ID(PAGE_LOG, 1), L_REFRESH, L_CLR, L_INFO, L_CFGCLR, L_BRIDGE };
 
 static const char bridge_guide[] =
-    "桥接用于在线修改角色数据，GM 自动识别是否可用。\r\n\r\n"
+    "桥接用于在线修改角色数据和活动启停，GM 自动识别是否可用。\r\n\r\n"
     "1. 服务端先启用 DP2。\r\n"
     "2. 导出文件，将脚本和配置复制到服务端 /dp2/。\r\n"
     "3. 配置使用 GM 当前的数据库连接，请核对服务端可访问的地址；\r\n"
@@ -892,7 +892,7 @@ static const char bridge_guide[] =
     "4. 在 /dp2/df_game_r.lua 末尾加入：\r\n"
     "dofile('/dp2/dnf-gm-online.lua')\r\n"
     "5. 重启 game。数据库账号需有建表和读写权限。\r\n\r\n"
-    "桥接不可用的项目需退出游戏后修改。";
+    "桥接不可用时，角色数据可退出游戏后修改；活动启停需要新版桥接和在线游戏。";
 
 static void bridge_json_string(Str *s,const char *value) {
     str_catc(s,'"');

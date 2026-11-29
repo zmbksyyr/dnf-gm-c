@@ -5,7 +5,7 @@
 
 // ================================================================ 活动页
 // dnf_event_info 是活动字典（编号→中文说明），dnf_event_log 是「当前启用的活动」。
-// 启用 = 往 log 插一条（带两个参数 + 起止时间），停用 = 删掉对应 log 行；对全服生效。
+// 配置写入 log 后，由可选 GM 桥接调用原游戏接口；收到在线频道确认才报成功。
 enum {
     E_COMBO = PAGE_ID(PAGE_EVENT, 1), E_P1, E_P2, E_ADD,
     E_LIST, E_DEL, E_REF, E_INFO, E_GRP1, E_GRP2,
@@ -53,7 +53,7 @@ static void ev_fill_list(void) {
     }
     ui_batch(e_list, 0);
     eSync = 0;
-    ui_text(e_info, fmt_new("已启用 %d 项 · 活动字典 %d 条", g.events.n, g.event_info.n));
+    ui_text(e_info, fmt_new("活动配置 %d 项 · 活动字典 %d 条", g.events.n, g.event_info.n));
 }
 
 static int s_load_try;       // 本轮已提交过读取：失败后不再自动重试
@@ -109,7 +109,7 @@ static LRESULT ev_enable(Page *p, u32 type, const char *label) {
     int days = ui_int(e_days);
     if (days < 0) days = 0;
     if (days > 3650) days = 3650;          // 见 ev_build：再大 end_time 会溢出
-    if (!app_confirm(fmt_new("启用活动「%s」？\n\n编号 %u · 参数 %llu / %llu%s\n全局生效，全服玩家都会受影响。",
+    if (!app_confirm(fmt_new("启用活动「%s」？\n\n编号 %u · 参数 %llu / %llu%s\n等待已连接游戏频道确认生效。",
                              label, type,
                              (unsigned long long)p1, (unsigned long long)p2,
                              days > 0 ? fmt_new(" · 持续 %d 天", days) : " · 永久(无时限)")))
@@ -146,7 +146,7 @@ static LRESULT ev_on(Page *p, UINT m, WPARAM wp, LPARAM lp) {
             return ev_enable(p, type, label);
         }
         case E_CLEAR: {
-            if (!app_confirm("清空所有已启用活动？\n\ndnf_event_log 会被整张 DELETE，所有当前活动立即全部停用，不可恢复。"))
+            if (!app_confirm("清空所有已配置活动？\n\n删除活动配置，并等待在线游戏确认停用，不可恢复。"))
                 return 0;
             kc.kind = K_EVCLEAR;
             g.lists_ready &= ~(u32)L_EVENTS;
@@ -309,18 +309,18 @@ static void ev_build(HWND parent) {
     // 组框先建，后面的控件才盖在上面
     ui_group(parent, "启用活动", E_GRP1);
     ui_group(parent, "新增活动定义", E_GRP3);
-    ui_group(parent, "当前启用的活动", E_GRP2);
+    ui_group(parent, "活动配置", E_GRP2);
     e_combo = ui_combo(parent, E_COMBO, 1);
     e_p1 = ui_edit(parent, "1", E_P1, 0);
     e_p2 = ui_edit(parent, "0", E_P2, 0);
     e_eid = ui_edit(parent, "", E_EID, 0);
     e_days = ui_edit(parent, "0", E_DAYS, 0);
     e_did = ui_edit(parent, "", E_DID, 0);
-    // 这几个在库里是 int / int unsigned，框里就只认这个范围。
+    // 原游戏以两个 uint16 读取参数，GetRepeatEvent 的编号上限为 165。
     // 天数再收窄到 3650（10 年）：end_time = now + days*86400 是 32 位 int，
     // 填个十万天会直接溢出成过去的时间，活动一启用就过期。
-    ui_num(e_p1, 0, 4294967295LL);
-    ui_num(e_p2, 0, 4294967295LL);
+    ui_num(e_p1, 0, 65535);
+    ui_num(e_p2, 0, 65535);
     ui_num(e_eid, 0, 2147483647);
     ui_num(e_days, 0, 3650);
     ui_num(e_did, 0, 2147483647);
@@ -337,13 +337,13 @@ static void ev_build(HWND parent) {
     ui_button(parent, "刷新", E_REF);
     ui_button(parent, "清空活动", E_CLEAR);
     ui_button(parent, "新增定义", E_ADDICT);
-    ui_tip(parent, GetDlgItem(parent, E_ADD), "把下拉里选中的活动写进 dnf_event_log（带两个参数），全服立即生效；「持续天数」填 0 表示永久");
+    ui_tip(parent, GetDlgItem(parent, E_ADD), "启用所选活动，等待在线游戏确认；需要新版 GM 桥接。「持续天数」填 0 表示永久");
     ui_tip(parent, GetDlgItem(parent, E_EIDADD), "按「活动编号」启用，不用在长下拉里翻找");
-    ui_tip(parent, GetDlgItem(parent, E_CLEAR), "整张 DELETE dnf_event_log，所有当前活动立即全部停用");
+    ui_tip(parent, GetDlgItem(parent, E_CLEAR), "删除所有活动配置，等待在线游戏确认停用");
     ui_tip(parent, GetDlgItem(parent, E_EID), "直接填活动编号即可启用，不必在长下拉里翻找");
     ui_tip(parent, GetDlgItem(parent, E_DAYS), "启用的持续天数；0 = 永久（start_time/end_time 写 0，无时限）");
     ui_tip(parent, GetDlgItem(parent, E_ADDICT), "往 dnf_event_info 活动字典插一条，下拉里没有的活动可自己补定义");
-    ui_tip(parent, GetDlgItem(parent, E_DEL), "删掉列表里选中的那条启用记录，该活动随即停用");
+    ui_tip(parent, GetDlgItem(parent, E_DEL), "删除所选配置，等待在线游戏确认；同编号仍有有效配置时恢复剩余配置");
     ui_tip(parent, GetDlgItem(parent, E_REF), "重新读取活动字典与当前启用列表");
 }
 
