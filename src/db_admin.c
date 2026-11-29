@@ -65,6 +65,11 @@ int db_list_event_info(Db *d, Vec *out, Err err) {
 }
 
 int db_add_event(Db *d, u32 type, i64 p1, i64 p2, int days, Err err) {
+    // event_type 是 TINYINT UNSIGNED；非严格 SQL 模式会把超范围编号截成 255。
+    if (!type || type > 255) {
+        snprintf(err, ERRBUF, "活动编号须在 1~255 范围内");
+        return 0;
+    }
     long st_t = 0, et_t = 0;
     if (days > 0) {
         // 持续时间：start_time=现在(Unix 时间戳)，end_time=现在+days 天。
