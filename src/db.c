@@ -1094,6 +1094,43 @@ int db_name_taken(Db *d, const char *name, u32 except_no) {
     return taken;
 }
 
+static int char_edit_begin(Db *d, const Charac *c, const char *action, Err err) {
+    if (!c->no || !c->mid || d->tx_depth) {
+        snprintf(err, ERRBUF, "%s缺少角色／账号编号或已有未结束事务，未写入", action);
+        return 0;
+    }
+    Str q = {0};
+    MyResult r = {0};
+    str_cat(&q, "SELECT COUNT(*) FROM information_schema.TABLES WHERE ENGINE='InnoDB' AND "
+        "((TABLE_SCHEMA='taiwan_cain' AND TABLE_NAME IN ('charac_info','charac_view')) "
+        "OR (TABLE_SCHEMA='taiwan_login' AND TABLE_NAME='login_account_3'))");
+    int ok = select1(d, &q, &r) && my_u64(&r, 0, 0, 0) == 3;
+    my_free(&r); str_clear(&q);
+    if (!ok) { snprintf(err, ERRBUF, "%s需要 InnoDB 角色、槽位和登录表，未写入", action); goto done; }
+    // Hold the account row (or its gap) through commit. A UI offline snapshot
+    // cannot prevent a login while this edit is queued or waiting on the role.
+    str_cat(&q, "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ");
+    ok = run(d, &q); str_clear(&q);
+    if (!ok) { snprintf(err, ERRBUF, "%s", d->err); goto done; }
+    if (!db_tx_begin(d, err)) { ok = 0; goto done; }
+    str_catf(&q, "SELECT login_status FROM taiwan_login.login_account_3 WHERE m_id=%u FOR UPDATE", c->mid);
+    ok = select1(d, &q, &r);
+    if (!ok) snprintf(err, ERRBUF, "%s", d->err);
+    else if (r.nrow && my_i64(&r, 0, 0, -1) != 0) {
+        snprintf(err, ERRBUF, "账号在线或正在退出，请先退出游戏后%s，未写入", action); ok = 0;
+    }
+    my_free(&r); str_clear(&q);
+    if (ok) {
+        str_catf(&q, "SELECT m_id,delete_flag FROM taiwan_cain.charac_info WHERE charac_no=%u FOR UPDATE", c->no);
+        ok = select1(d, &q, &r) && r.nrow == 1 && my_u64(&r, 0, 0, 0) == c->mid && my_i64(&r, 0, 1, 1) == 0;
+        if (!ok) snprintf(err, ERRBUF, "%s未写入：角色不存在、已删除或账号归属变化", action);
+        my_free(&r); str_clear(&q);
+    }
+    if (!ok) db_tx_rollback(d);
+done:
+    my_free(&r); str_free(&q); return ok;
+}
+
 int db_set_name(Db *d, const Charac *c, const char *name, Err err) {
     // Original ELF reads/writes UTF-8 name bytes through latin1. A normal UTF-8
     // SQL value looks correct to a UTF-8 client but becomes '?' in that session.
@@ -1112,37 +1149,10 @@ int db_set_name(Db *d, const Charac *c, const char *name, Err err) {
         snprintf(err, ERRBUF, "设置连接字符集：%s", d->err);
         return 0;
     }
-    if (!c->no || !c->mid || d->tx_depth) {
-        snprintf(err, ERRBUF, "改名缺少角色／账号编号或已有未结束事务，未写入");
-        return 0;
-    }
+    if (!char_edit_begin(d, c, "改名", err)) return 0;
     Str q = {0}, value = {0};
     MyResult r = {0};
-    str_cat(&q, "SELECT COUNT(*) FROM information_schema.TABLES WHERE ENGINE='InnoDB' AND "
-        "((TABLE_SCHEMA='taiwan_cain' AND TABLE_NAME IN ('charac_info','charac_view')) "
-        "OR (TABLE_SCHEMA='taiwan_login' AND TABLE_NAME='login_account_3'))");
-    int ok = select1(d, &q, &r) && my_u64(&r, 0, 0, 0) == 3;
-    my_free(&r); str_clear(&q);
-    if (!ok) { snprintf(err, ERRBUF, "改名需要 InnoDB 角色、槽位和登录表，未写入"); goto finish; }
-    // Hold the account row (or its gap) through commit. A UI offline snapshot
-    // cannot prevent a login while this edit is queued or waiting on the role.
-    str_cat(&q, "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ");
-    ok = run(d, &q); str_clear(&q);
-    if (!ok) { snprintf(err, ERRBUF, "%s", d->err); goto finish; }
-    if (!db_tx_begin(d, err)) { ok = 0; goto finish; }
-    str_catf(&q, "SELECT login_status FROM taiwan_login.login_account_3 WHERE m_id=%u FOR UPDATE", c->mid);
-    ok = select1(d, &q, &r);
-    if (!ok) snprintf(err, ERRBUF, "%s", d->err);
-    else if (r.nrow && my_i64(&r, 0, 0, -1) != 0) {
-        snprintf(err, ERRBUF, "账号在线或正在退出，请先退出游戏后改名，未写入"); ok = 0;
-    }
-    my_free(&r); str_clear(&q);
-    if (ok) {
-        str_catf(&q, "SELECT m_id,delete_flag FROM taiwan_cain.charac_info WHERE charac_no=%u FOR UPDATE", c->no);
-        ok = select1(d, &q, &r) && r.nrow == 1 && my_u64(&r, 0, 0, 0) == c->mid && my_i64(&r, 0, 1, 1) == 0;
-        if (!ok) snprintf(err, ERRBUF, "改名未写入：角色不存在、已删除或账号归属变化");
-        my_free(&r); str_clear(&q);
-    }
+    int ok = 1;
     game_text_literal(&value, name);
     if (ok) {
         str_catf(&q, "UPDATE taiwan_cain.charac_info SET charac_name=%s WHERE charac_no=%u AND m_id=%u AND delete_flag=0",
@@ -1160,7 +1170,6 @@ int db_set_name(Db *d, const Charac *c, const char *name, Err err) {
     if (ok) ok = db_view_set_name(d, c->mid, c->no, err);
     if (!ok) db_tx_rollback(d);
     else ok = db_tx_commit(d, err);
-finish:
     my_free(&r); str_free(&q); str_free(&value); return ok;
 }
 
@@ -1169,8 +1178,7 @@ int db_set_job(Db *d, const Charac *c, int job, int grow, Err err) {
         snprintf(err, ERRBUF, "转职/觉醒字节超出 0..255，未写入");
         return 0;
     }
-    if (!db_require_offline(d, c->mid, err)) return 0;
-    Str s = {0}; MyResult r = {0}; u64 affected = 0;
+    Str s = {0}; MyResult r = {0};
     // Original databases use signed TINYINT; some installations change it to unsigned.
     str_cat(&s, "SELECT COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA='taiwan_cain' "
                 "AND TABLE_NAME='charac_info' AND COLUMN_NAME='grow_type'");
@@ -1181,13 +1189,14 @@ int db_set_job(Db *d, const Charac *c, int job, int grow, Err err) {
     const char *type = my_text(&r, 0, 0);
     int stored = grow > 127 && strstr(type, "tinyint") && !strstr(type, "unsigned") ? grow - 256 : grow;
     my_free(&r); str_clear(&s);
-    // The caller's earlier offline check may be stale by the time this write runs.
+    if (!char_edit_begin(d, c, "改职业/觉醒", err)) { str_free(&s); return 0; }
+    // Keep the original row and its existing selection slot in one transaction.
     str_catf(&s, "UPDATE taiwan_cain.charac_info c SET c.job=%d,c.grow_type=%d "
                 "WHERE c.charac_no=%u AND c.m_id=%u AND c.delete_flag=0 AND NOT EXISTS "
                 "(SELECT 1 FROM taiwan_login.login_account_3 l WHERE l.m_id=c.m_id AND l.login_status<>0)",
                 job, stored, c->no, c->mid);
-    int ok = run_aff(d, &s, &affected);
-    if (ok && !affected) {
+    int ok = run(d, &s);
+    if (ok) {
         str_clear(&s);
         str_catf(&s, "SELECT 1 FROM taiwan_cain.charac_info c "
                     "WHERE c.charac_no=%u AND c.m_id=%u AND c.delete_flag=0 AND c.job=%d AND c.grow_type=%d "
@@ -1196,7 +1205,11 @@ int db_set_job(Db *d, const Charac *c, int job, int grow, Err err) {
         ok = select1(d, &s, &r) && r.nrow == 1;
         if (!ok) snprintf(err, ERRBUF, "职业/觉醒未写入：账号已上线、归属变化或角色已删除");
     } else if (!ok) snprintf(err, ERRBUF, "改职业/觉醒：%s", d->err);
-    my_free(&r); str_free(&s); return ok;
+    my_free(&r);
+    if (ok) ok = db_view_set_job(d, c->mid, c->no, err);
+    if (!ok) db_tx_rollback(d);
+    else ok = db_tx_commit(d, err);
+    str_free(&s); return ok;
 }
 
 // 等级和累计经验同步更新；PVF 下标和字段范围由调用方校准。

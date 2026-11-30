@@ -939,6 +939,7 @@ def gm_profession_packed(ctx):
     snap=Snap(ctx)
     try:
         snap.take("taiwan_cain.charac_info","charac_no",cno,("job","grow_type"))
+        snap.take("taiwan_cain.charac_view","m_id",_mid(ctx,cno),("info","charac_count"))
         ctx.page(PAGE_GM)
         def selected(cid):
             field=ctx.ctl(cid);index=u.SendMessageW(field,core.CB_GETCURSEL,0,0)

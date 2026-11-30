@@ -2904,7 +2904,7 @@ class DataTests(unittest.TestCase):
                     self.assertNotEqual(r.returncode,0)
                     self.assertEqual(values(),before)
 
-    def test_job_login_changes_while_update_waits_for_table_lock(self):
+    def test_job_login_changes_while_waiting_for_account_lock(self):
         with self.bubble_fixture() as (ids,mid,_):
             cid=ids[0]
             self.cur.execute('SELECT job,grow_type FROM taiwan_cain.charac_info WHERE charac_no=%s',(cid,))
@@ -2913,35 +2913,80 @@ class DataTests(unittest.TestCase):
                                  user=self.params['user'],password=self.params['pwd'],autocommit=True)
             pending=None
             try:
-                with lock.cursor() as q:q.execute('LOCK TABLES taiwan_cain.charac_info WRITE')
+                lock.begin()
+                with lock.cursor() as q:
+                    q.execute('UPDATE taiwan_login.login_account_3 SET login_status=1 WHERE m_id=%s',(mid,))
                 env=dict(os.environ,**{'DNF_GM_TEST_'+k.upper():v for k,v in self.params.items()})
                 pending=subprocess.Popen([str(PROBE),'job-checked',str(cid),str(mid),str(before[0]),str(target)],
                                          cwd=OUT,env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
                 end=time.monotonic()+15
                 while True:
                     self.cur.execute('SHOW FULL PROCESSLIST')
-                    blocked=any(r[7] and r[7].startswith('UPDATE taiwan_cain.charac_info') and
-                                ('charac_no='+str(cid)) in r[7] and r[6] and 'lock' in r[6].lower()
+                    blocked=any(r[7] and r[7].startswith('SELECT login_status FROM taiwan_login.login_account_3') and
+                                ('m_id='+str(mid)) in r[7]
                                 for r in self.cur.fetchall())
                     if blocked:break
                     if pending.poll() is not None or time.monotonic()>=end:
-                        self.fail('job UPDATE did not reach the expected table-lock wait')
+                        self.fail('job edit did not reach the expected account-lock wait')
                     time.sleep(.05)
                 # Controlled SQL race, not a replacement for a real game login test.
-                self.cur.execute('UPDATE taiwan_login.login_account_3 SET login_status=1 WHERE m_id=%s',(mid,))
-                with lock.cursor() as q:q.execute('UNLOCK TABLES')
+                lock.commit()
                 out,err=pending.communicate(timeout=30)
                 self.assertEqual(pending.returncode,1,(out,err))
                 self.cur.execute('SELECT job,grow_type FROM taiwan_cain.charac_info WHERE charac_no=%s',(cid,))
                 self.assertEqual(self.cur.fetchone(),before)
             finally:
-                with lock.cursor() as q:q.execute('UNLOCK TABLES')
+                lock.rollback()
                 lock.close()
                 if pending is not None and pending.poll() is None:
                     try:pending.communicate(timeout=30)
                     except subprocess.TimeoutExpired:
                         pending.kill();pending.communicate()
                 self.cur.execute('UPDATE taiwan_login.login_account_3 SET login_status=0 WHERE m_id=%s',(mid,))
+
+    def test_job_existing_selection_slot_and_atomic_rollback(self):
+        with self.bubble_fixture() as (ids,mid,_):
+            cid=ids[0]
+            self.assertEqual(self.one('SELECT COUNT(*) FROM taiwan_cain.charac_view WHERE m_id=%s',(mid,)),0)
+            plain=bytearray((i*17+3)%256 for i in range(148*2))
+            struct.pack_into('<I',plain,0,cid)
+            struct.pack_into('<I',plain,148,ids[1])
+            prefix=b'\x12\x34\x56\x78'
+            def packed(data):return prefix+zlib.compress(data)
+            def view():
+                self.cur.execute('SELECT info,charac_count FROM taiwan_cain.charac_view WHERE m_id=%s',(mid,))
+                return self.cur.fetchone()
+            def values():
+                self.cur.execute('SELECT job,grow_type FROM taiwan_cain.charac_info WHERE charac_no=%s',(cid,))
+                return self.cur.fetchone()
+            try:
+                self.cur.execute('INSERT INTO taiwan_cain.charac_view(m_id,info,charac_count) VALUES(%s,%s,7)',(mid,packed(plain)))
+                for grow in (0,145,255):
+                    for _ in range(2):
+                        r=self.probe('job',cid,mid,9,grow)
+                        self.assertEqual(r.returncode,0,r.stderr)
+                        blob,count=view();expected=plain.copy();expected[24:26]=bytes((9,grow))
+                        self.assertEqual(blob[:4],prefix);self.assertEqual(count,7)
+                        self.assertEqual(zlib.decompress(blob[4:]),expected)
+                before,old_view=values(),view()
+                for body in ("SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='audit job slot failure'",'SET NEW.info=OLD.info'):
+                    with self.trigger('taiwan_cain.charac_view','UPDATE',body):
+                        r=self.probe('job',cid,mid,8,17)
+                        self.assertNotEqual(r.returncode,0,r.stdout)
+                        self.assertEqual(values(),before);self.assertEqual(view(),old_view)
+                self.cur.execute('UPDATE taiwan_cain.charac_view SET info=%s WHERE m_id=%s',(prefix+b'broken-zlib',mid))
+                damaged=view();r=self.probe('job',cid,mid,8,17)
+                self.assertNotEqual(r.returncode,0,r.stdout)
+                self.assertEqual(values(),before);self.assertEqual(view(),damaged)
+                missing=plain.copy();struct.pack_into('<I',missing,0,ids[-1])
+                self.cur.execute('UPDATE taiwan_cain.charac_view SET info=%s WHERE m_id=%s',(packed(missing),mid))
+                missing_view=view();r=self.probe('job',cid,mid,8,17)
+                self.assertEqual(r.returncode,0,r.stderr);self.assertEqual(view(),missing_view)
+                self.cur.execute('DELETE FROM taiwan_cain.charac_view WHERE m_id=%s',(mid,))
+                r=self.probe('job',cid,mid,9,0)
+                self.assertEqual(r.returncode,0,r.stderr);self.assertIsNone(view())
+            finally:
+                self.cur.execute('DELETE FROM taiwan_cain.charac_view WHERE m_id=%s',(mid,))
 
     def test_skill_points_wire_range_and_offline_guards(self):
         table='taiwan_cain_2nd.skill'
