@@ -50,7 +50,7 @@ GM 独立持有 `src/gm_bridge.lua`，从“关于 → 桥接”导出脚本、�
 | --- | --- | --- |
 | 金币 | `get_money/set_money`、原物品列表通知及原保存；先核对等级／PVF 金币上限和 int32 范围 | `online-money/` |
 | 复活币 | `SetCoin/GetCoin`、`SendCoin/SaveMoneyCoin`；保存排队不等于落库 | `online-money/` |
-| 疲劳 | `charac_stat.fatigue` 表示剩余，清零会耗尽；读原基础／额外上限，清 used，再核对保存 | `online-scalars/` |
+| 疲劳 | 原游戏保存已消耗量；读原基础／额外上限，清零普通／额外消耗及 used 后通知并核对保存，保留会员资格和上限 | `online-scalars/` |
 | SP／TP | 四组通知为 16 位，限 0..65535；设置原技能脏标记并 `send_skill_info/UpdateData`，不能用普通属性保存代替 | `online-skills/` |
 | QP | 原接口／通知为非负有符号 32 位，不能套 SP／TP 的 65535；保留重置次数、碎片及其他属性 | `online-qp/` |
 | 点券／赠送点券 | SQL 锁内更新账单与刷新入队同事务；原游戏重新加载已提交账单并通知，不再次发放 | `online-cera/`、`gm-billing-edit/` |
