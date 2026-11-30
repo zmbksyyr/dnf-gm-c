@@ -708,6 +708,7 @@ static void gm_commit(int id) {
             i64 v = gm_u32(c_coin);
             gm_take(c_coin);
             if (v == 0) return;
+            if (v > INT32_MAX) { app_status("复活币范围 1~2147483647，未写入"); return; }
             if (!g.cur.online && v == (i64)g.data.coin) return;
             c.u1 = (u64)v;
             gm_push(K_COIN, &c);
@@ -1288,7 +1289,7 @@ static void gm_build(HWND parent) {
            "填「设成多少金币」（1~2147483647），点到别处提交，框随即回 0。在线时按游戏等级与 PVF 金币上限检查。"
            "留 0 = 不改；要加一笔用右边 +1000万。当前值看左边角色信息");
     ui_tip(parent, c_coin,
-           "填「设成多少复活币」，点到别处写库，框随即回 0。留 0 = 不改；要加一笔用右边 +100");
+           "填「设成多少复活币」（1~2147483647），点到别处写库，框随即回 0。留 0 = 不改；要加一笔用右边 +100");
     ui_tip(parent, c_accm,
            "账号级金币，同账号所有角色共用。填「设成多少」，点到别处写库，框随即回 0。"
            "留 0 = 不改；要加一笔用右边 +1000万。账号金库记录不存在时会自动建一条");

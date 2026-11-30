@@ -1254,7 +1254,8 @@ fail:
 // Online balances go through the original game; offline increments are atomic.
 static int change_balance(Db *d, const Charac *c, u64 value, int add, int money, Err err) {
     const char *field=money?"money":"coin", *name=money?"金币":"复活币";
-    u32 maximum=money?(u32)INT32_MAX:UINT32_MAX;
+    // The original inventory save formats coin with %d despite its unsigned SQL column.
+    u32 maximum=(u32)INT32_MAX;
     if(value>maximum) {snprintf(err,ERRBUF,"%s超出范围",name);return 0;}
     int online=0;
     if(!db_account_online(d,c->mid,&online,err)) return 0;

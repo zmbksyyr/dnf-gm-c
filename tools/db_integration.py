@@ -2693,7 +2693,7 @@ class DataTests(unittest.TestCase):
 
     def test_bubble_coin_overflow_rolls_back_nonstrict(self):
         with self.bubble_fixture() as (ids, _, _):
-            self.cur.execute('UPDATE taiwan_cain_2nd.inventory SET coin=4294967295 WHERE charac_no=%s', (ids[1],))
+            self.cur.execute('UPDATE taiwan_cain_2nd.inventory SET coin=2147483647 WHERE charac_no=%s', (ids[1],))
             state = self.bubble_state()
             r = self.bubble(coin=1, dp=1, dc=1, mode='')
             self.assertNotEqual(r.returncode, 0)
@@ -2701,7 +2701,7 @@ class DataTests(unittest.TestCase):
 
     def test_balance_increment_zero_overflow_and_owner_guard(self):
         with self.bubble_fixture() as (ids, mid, _):
-            for field, maximum in [('coin', 4294967295), ('money', 2147483647)]:
+            for field, maximum in [('coin', 2147483647), ('money', 2147483647)]:
                 for mode in ('', 'STRICT_TRANS_TABLES'):
                     with self.subTest(field=field, mode=mode):
                         def balance():

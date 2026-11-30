@@ -740,7 +740,8 @@ end,function(encoded)
                 local before = tonumber(get(inventory.fptr))
                 local after = tonumber(req.amount)
                 if req.operation=='add_coin' or req.operation=='add_money' then after = before+after end
-                local maximum = money and 2147483647 or 4294967295
+                -- Original inventory saves format coin with %d as well.
+                local maximum = 2147483647
                 if after>=0 and after<=maximum and after%1==0 and (not money or before<=maximum) then
                     if money and after>before and ffi.C.DNF_GM_MoneyLimit(inventory.fptr,after-before)~=0 then
                         receipt.note='money_limit'

@@ -145,7 +145,7 @@ static int bubble_currency(Db *d, const Vec *ids, const char *table, const char 
         str_catf(&s, "UPDATE %s SET %s=%s+%d%s WHERE %s IN (", table, col, col,
                  amount, billing ? ",mod_date=NOW()" : "", billing ? "account" : "charac_no");
         id_list(&s, ids, i, n, billing);
-        str_catf(&s, ") AND %s<=%u", col, UINT32_MAX - (u32)amount);
+        str_catf(&s, ") AND %s<=%u", col, (billing ? UINT32_MAX : (u32)INT32_MAX) - (u32)amount);
         if(!billing) str_cat(&s," AND NOT EXISTS (SELECT 1 FROM taiwan_cain.charac_info c "
             "JOIN taiwan_login.login_account_3 l ON l.m_id=c.m_id "
             "WHERE c.charac_no=inventory.charac_no AND l.login_status>=1)");
