@@ -14,6 +14,7 @@ enum {
     IT_CREATURE = 5,
     IT_CREATURE_EQUIP = 6,
     IT_CREATURE_STACK = 7,
+    IT_EMBLEM = 9,
     IT_EXPERT = 0x0A,
 };
 

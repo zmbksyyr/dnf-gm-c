@@ -15,19 +15,19 @@ typedef struct {
 } EditCtx;
 
 static const char *kTypeList[] = {"空槽位",   "装备", "消耗品", "材料", "任务材料",
-                                  "宠物",     "宠物装备", "宠物消耗品", "副职业"};
+                                  "宠物",     "宠物装备", "宠物消耗品", "徽章", "副职业"};
 static const char *kIncList[] = {"无", "体力", "精神", "力量", "智力"};
 
 static int type_to_sel(int t) {
-    static const int m[] = {0, 1, 2, 3, 4, 5, 6, 7, 0x0A};
-    for (int i = 0; i < 9; i++)
+    static const int m[] = {0, 1, 2, 3, 4, 5, 6, 7, IT_EMBLEM, IT_EXPERT};
+    for (int i = 0; i < COUNT_OF(m); i++)
         if (m[i] == t && (i > 0 || t == 0)) return i;
     return 0;
 }
 
 static int sel_to_type(int s) {
-    static const int m[] = {0, 1, 2, 3, 4, 5, 6, 7, 0x0A};
-    if (s < 0 || s > 8) return 0;
+    static const int m[] = {0, 1, 2, 3, 4, 5, 6, 7, IT_EMBLEM, IT_EXPERT};
+    if (s < 0 || s >= COUNT_OF(m)) return 0;
     return m[s];
 }
 

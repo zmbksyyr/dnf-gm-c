@@ -145,6 +145,15 @@ static void test_item(void) {
     item_set_num(&b.items[1], 12345);
     ok("堆叠物数量按小端", item_num(&b.items[0]) == 999);
     ok("装备数量按大端", item_num(&b.items[1]) == 12345);
+    // 原游戏领取的徽章写入珠宝容器时使用类型 9。
+    item_set_type(&b.items[2], IT_EMBLEM);
+    item_set_id(&b.items[2], 2500005);
+    item_set_num(&b.items[2], 1);
+    char why[128];
+    ok("合法徽章不被错误物品清理删除",
+       !item_bad(&b.items[2], NULL, NULL, NULL, why, sizeof(why)));
+    ok("徽章类型显示正确", !strcmp(item_type_name(IT_EMBLEM), "徽章"));
+    ok("未定义类型仍被拒绝", !item_type_valid(8) && !item_type_valid(255));
 
     Buf raw = {0};
     ok("blob_pack 成功", blob_pack(&b, &raw));
@@ -154,7 +163,8 @@ static void test_item(void) {
     ok("解包格数一致", out.n == 3);
     ok("解包内容一致",
        item_type(&out.items[0]) == IT_STACK && item_id(&out.items[0]) == 1001 &&
-       item_num(&out.items[1]) == 12345);
+       item_num(&out.items[1]) == 12345 && item_type(&out.items[2]) == IT_EMBLEM &&
+       item_id(&out.items[2]) == 2500005 && item_num(&out.items[2]) == 1);
     buf_free(&raw);
     blob_free(&out);
     blob_free(&b);

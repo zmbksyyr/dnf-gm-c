@@ -11,12 +11,13 @@ const char *item_type_name(u8 t) {
         case IT_CREATURE: return "宠物";
         case IT_CREATURE_EQUIP: return "宠物装备";
         case IT_CREATURE_STACK: return "宠物消耗品";
+        case IT_EMBLEM: return "徽章";
         case IT_EXPERT: return "副职业";
         default: return "空槽位";
     }
 }
 
-int item_type_valid(u8 t) { return t <= 7 || t == IT_EXPERT; }
+int item_type_valid(u8 t) { return t <= 7 || t == IT_EMBLEM || t == IT_EXPERT; }
 
 void item_hex(const Item *it, char *out, int cap) {
     static const char *hd = "0123456789ABCDEF";
