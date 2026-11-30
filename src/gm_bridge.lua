@@ -422,6 +422,15 @@ local function level_skill_points(ptr,before,after,manager)
 end
 
 local state = {owner='', receipts={}, busy=false, billing={}, events={}}
+local function valid_event_parameters(id,p1,p2)
+    if p1<0 or p1>65535 or p2<0 or p2>65535 then return false end
+    -- A zero StayTime interval prevents the original timer queue from draining.
+    if id==159 then return p2>0 end
+    if id==160 then
+        return p1%256<24 and math.floor(p1/256)<24 and p2%256>=1 and p2%256<=60
+    end
+    return true
+end
 local function sync_events(rows,observed)
     local manager=ffi.C.DNF_GM_EventManager
     if manager==nil then return end
@@ -436,7 +445,7 @@ local function sync_events(rows,observed)
     local desired,error,ended={},'',false
     for _,row in ipairs(rows) do
         local id,p1,p2=tonumber(row.event_type),tonumber(row.parameter1),tonumber(row.parameter2)
-        if not supported[id] or p1<0 or p1>65535 or p2<0 or p2>65535 then
+        if not supported[id] or not valid_event_parameters(id,p1,p2) then
             error='unsupported_event_or_parameter'
         elseif not ffi.C.DNF_GM_FilterEvent(id) then
             desired[id]={p1=p1,p2=p2,permanent=tonumber(row.end_time)==0}

@@ -131,6 +131,16 @@ int db_add_event(Db *d, u32 type, i64 p1, i64 p2, int days, Err err) {
         snprintf(err, ERRBUF, "原游戏活动编号须在 1~165 范围内，两个参数须在 0~65535 范围内");
         return 0;
     }
+    // The original StayTime timer immediately reschedules forever at zero.
+    if (type==159 && p2==0) {
+        snprintf(err, ERRBUF, "驻留时长活动（159）的参数2是重复间隔（分钟），必须大于0；未写入");
+        return 0;
+    }
+    // CreateDnf packs start/end hours in p1 and interval minutes in p2's low byte.
+    if (type==160 && ((p1&255)>23 || (p1>>8)>23 || (p2&255)<1 || (p2&255)>60)) {
+        snprintf(err, ERRBUF, "创建DNF活动（160）：参数1为起始小时+结束小时×256（小时0~23），参数2低字节为1~60分钟；未写入");
+        return 0;
+    }
     long st_t = 0, et_t = 0;
     if (days > 0) {
         // 持续时间：start_time=现在(Unix 时间戳)，end_time=现在+days 天。
