@@ -272,6 +272,33 @@ static void test_expert_exp(void) {
     ok("没有 PVF 不猜测副职业上限", !pvf_expert_max_exp(&empty, targets, err));
 }
 
+static u32 usable_period_fixture(u32 period, int tagged) {
+    char tags[] = "[usable period]\0[stack limit]";
+    u32 offsets[] = {0, sizeof("[usable period]")};
+    u8 bytes[12] = {0};
+    bytes[2] = 5; wr32(bytes + 3, tagged ? 0U : 1U);
+    bytes[7] = 2; wr32(bytes + 8, period);
+    pvf_encrypt(bytes, sizeof(bytes), 123);
+    char path[] = "stackable/emblem/test.stk";
+    Leaf leaf = {0}; leaf.path = path; leaf.len = sizeof(bytes); leaf.crc = 123;
+    u32 keys[] = {2500005}; int indexes[] = {0};
+    Pvf p = {0}; p.opened = 1; p.base = bytes; p.size = sizeof(bytes);
+    p.leafs = &leaf; p.nleaf = 1; p.ileaf = indexes; p.items.key = keys; p.items.n = 1;
+    p.strings.blob = tags; p.strings.off = offsets; p.strings.n = 2; p.strings.blob_len = sizeof(tags);
+    return pvf_item_usable_period(&p, 2500005);
+}
+
+static void test_item_period(void) {
+    ok("徽章期限读取原 PVF usable period", usable_period_fixture(3, 1) == 3);
+    ok("永久物品不把堆叠上限当期限", usable_period_fixture(3, 0) == 0);
+    u16 day = 0;
+    const i64 epoch = 0x44a54a80;
+    ok("三天期限按原游戏本地日期保存", item_period_end_day(3, epoch + 10000LL * 86400 + 86399, &day) && day == 10003);
+    ok("永久物品不产生到期日", item_period_end_day(0, epoch, &day) && day == 0);
+    ok("限时到期日可以保存 uint16 上限", item_period_end_day(3, epoch + 65532LL * 86400, &day) && day == 65535);
+    ok("到期日溢出不截断成已过期", !item_period_end_day(4, epoch + 65532LL * 86400, &day) && day == 0);
+}
+
 int selftest_run(void) {
     // GUI 子系统没有控制台：挂到父进程的控制台上，输出才能被 CI/脚本看到
     AttachConsole(ATTACH_PARENT_PROCESS);
@@ -282,6 +309,7 @@ int selftest_run(void) {
     test_hash();
     test_zlib();
     test_item();
+    test_item_period();
     test_pvf();
     test_account_cargo();
     test_expert_exp();

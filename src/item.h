@@ -71,6 +71,8 @@ static inline void item_set_seal_lv(Item *it, int i, u16 v) {
 
 const char *item_type_name(u8 t);
 int         item_type_valid(u8 t);
+// 原游戏以 2006-07-01 UTC+8 零点为起点，在耐久字段保存限时物品的到期日。
+int         item_period_end_day(u32 period, i64 now, u16 *day);
 void        item_hex(const Item *it, char *out, int cap);
 
 // 背包 blob

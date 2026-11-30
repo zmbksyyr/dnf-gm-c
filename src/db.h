@@ -150,6 +150,7 @@ typedef struct {
     int  itemnum;     // 物品数量
     u32  tno;         // 指定角色 charac_no / 指定账号 m_id
     int  avatar, creature;  // 物品邮件附件类型，由调用方判定
+    u32  item_period;
 } BubbleCfg;
 typedef struct {
     u32 chars, accounts;  // 已确认收到角色奖励 / 账号奖励的人数
@@ -174,6 +175,7 @@ typedef struct {
     u32  id, num;
     u8   type, enhance, forge, seal, seal_cnt, inc_type;
     u16  inc_val, dur;
+    u32  usable_period;  // 普通附件的 PVF 期限；发信时计算到期日
 } GrantItem;
 
 // 邮件
@@ -187,6 +189,8 @@ int  db_send_item_mail_ex(Db *d, const Charac *c, const char *sender, const char
 // item_id=0 时只发文本（不带附件）。avata_flag/creature_flag 走宠物/时装邮件逻辑。
 int  db_send_mail_bulk(Db *d, int online_only, const char *sender, const char *text,
                        u32 item_id, u32 num, int avata_flag, int creature_flag, u32 *sent, Err err);
+int  db_send_mail_bulk_item(Db *d, int online_only, const char *sender, const char *text,
+                           const GrantItem *item, int avata_flag, int creature_flag, u32 *sent, Err err);
 // 全服软删所有邮件（delete_flag=1），镜像 sqlManager2.delete_all_mail_cNo(-1)
 int  db_delete_all_mails_global(Db *d, Err err);
 // 宠物编号清单（it_id），判定「这个编号是宠物」用；没有 web 库时返回 0（不算失败）

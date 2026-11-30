@@ -456,6 +456,10 @@ u32 app_item_stack_limit(u32 id) {
     return pvf_item_stack_limit(&g.pvf, id);
 }
 
+u32 app_item_usable_period(u32 id) {
+    return g.pvf_ok && id ? pvf_item_usable_period(&g.pvf, id) : 0;
+}
+
 // 邮件附件该走哪张表。以 PVF 的种类为准；没 PVF 时退到库里的宠物清单
 // （dnf_creature_info 的 it_id 列）。PVF 按 equipment type 判定；两者都未知时按普通物品。
 int app_attach_kind(u32 id) {
@@ -1124,6 +1128,7 @@ static int w_grant(void *ctx, Err err) {
                 gi.inc_type = n->inc_type;
                 gi.inc_val = n->inc_val;
                 gi.dur = n->dur;
+                gi.usable_period = app_item_usable_period(n->id);
                 // 附件种类得照着 PVF 判，不能一律当普通物品：时装和宠物要先在
                 // user_items / creature_items 建一行，拿 ui_id 当 add_info；直接把数量
                 // 写进 add_info 又置 flag=0，客户端取附件时拿到的就是错的东西。

@@ -61,6 +61,7 @@ typedef struct {
     int  atype;      // 0=普通 1=时装 2=宠物
     int  avata;      // 派生：atype==1
     int  creature;   // 派生：atype==2
+    u32  usable_period;
     char text[512];
 } MailCtx;
 static MailCtx mc;
@@ -72,18 +73,18 @@ static int mail_work(void *ctx, Err err) {
         case A_DELALL: return db_delete_all_mails(&g.db, &g.cur, err);
         case A_SENDT: return db_send_text_mail(&g.db, &g.cur, "GM", c->text, err);
         case A_SENDI: {
+            GrantItem gi = {0};
+            gi.id = c->iid;
+            gi.num = (u32)(c->inum > 0 ? c->inum : 1);
+            gi.type = IT_STACK;
+            gi.usable_period = c->usable_period;
             if (c->target == 0) {
-                GrantItem gi;
-                memset(&gi, 0, sizeof(gi));
-                gi.id = c->iid;
-                gi.num = (u32)(c->inum > 0 ? c->inum : 1);
-                gi.type = IT_STACK;
                 return db_send_item_mail_ex(&g.db, &g.cur, "GM", c->text, &gi, c->avata, c->creature, err);
             }
             // 全服 / 在线：逐角色批量发（item_id 为 0 时 db_send_mail_bulk 会发纯文本）
             u32 sent = 0;
-            int ok = db_send_mail_bulk(&g.db, c->target == 2, "GM", c->text, c->iid,
-                                       (u32)(c->inum > 0 ? c->inum : 1), c->avata, c->creature, &sent, err);
+            int ok = db_send_mail_bulk_item(&g.db, c->target == 2, "GM", c->text,
+                                            c->iid ? &gi : NULL, c->avata, c->creature, &sent, err);
             if (ok) app_log("批量发信：成功发往 %u 个角色", sent);
             else app_err("批量发信中断：已发送 %u 个后失败", sent);
             return ok;
@@ -210,6 +211,7 @@ static LRESULT mail_on(Page *p, UINT m, WPARAM wp, LPARAM lp) {
             mc.avata = (mc.atype == AK_AVATA);
             mc.creature = (mc.atype == AK_CREATURE);
             mc.iid = id;
+            mc.usable_period = app_item_usable_period(id);
             int inum = ui_int(m_anum) > 0 ? ui_int(m_anum) : 1;
             // 附件数量受堆叠上限约束：超了服务端判「物品数量错误」，收件人取不出来
             u32 lim = id ? app_item_stack_limit(id) : 0;

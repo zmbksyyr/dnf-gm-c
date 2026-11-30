@@ -221,6 +221,7 @@ int db_bubble_tick(Db *d, const BubbleCfg *cfg, BubblePaid *paid, Err err) {
         c.no = *(const u32 *)vec_at(&chars, i);
         GrantItem item = {0};
         item.id = cfg->item;
+        item.usable_period = cfg->item_period;
         item.type = IT_STACK;
         item.num = cfg->avatar || cfg->creature ? 1U : (u32)cfg->itemnum;
         int copies = cfg->avatar || cfg->creature ? cfg->itemnum : 1;

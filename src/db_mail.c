@@ -4,6 +4,7 @@
 #include "db.h"
 #include "util.h"
 #include "mysql.h"
+#include <time.h>
 
 // ---------------- 邮件 ----------------
 int db_list_mails(Db *d, const Charac *c, Vec *out, Err err) {
@@ -227,6 +228,11 @@ int db_send_item_mail_ex(Db *d, const Charac *c, const char *sender, const char 
         ((avata_flag || creature_flag) && g->num != 1)) {
         snprintf(err, ERRBUF, "邮件附件编号、数量或类型无效，未发放"); return 0;
     }
+    u16 endurance = g->dur;
+    if (!avata_flag && !creature_flag && g->usable_period &&
+        !item_period_end_day(g->usable_period, (i64)time(NULL), &endurance)) {
+        snprintf(err, ERRBUF, "物品有效期超出原游戏可保存范围，未发放"); return 0;
+    }
     // 正文、附件行、postal 必须同生共死：附件先落库而 postal 失败会留下占格的孤儿行
     const char *item_table = avata_flag ? "user_items" : creature_flag ? "creature_items" : NULL;
     if (!mail_send_begin(d, c, 1, item_table, err)) return 0;
@@ -273,7 +279,7 @@ int db_send_item_mail_ex(Db *d, const Charac *c, const char *sender, const char 
              "VALUES ('%s',0,%s,%u,%u,%u,%u,%u,%u,%llu,%u,0,%llu,%d,%d,%u,1)",
              ts, str_c(&es), c->no, g->inc_type, g->inc_val, g->forge, g->seal, g->id,
              (unsigned long long)add_info, g->enhance,
-             (unsigned long long)letter_id, avata_flag, creature_flag, g->dur);
+             (unsigned long long)letter_id, avata_flag, creature_flag, endurance);
     int ok = run(d, &s);
     if (!ok) {
         snprintf(err, ERRBUF, "%s", d->err);
@@ -290,7 +296,7 @@ int db_send_item_mail_ex(Db *d, const Charac *c, const char *sender, const char 
                 "FROM taiwan_cain_2nd.postal WHERE postal_id=%llu FOR UPDATE",
                 c->no, str_c(&es), g->inc_type, g->inc_val, g->forge, g->seal, g->id,
                 (unsigned long long)add_info, g->enhance, (unsigned long long)letter_id,
-                avata_flag, creature_flag, g->dur, (unsigned long long)postal_id);
+                avata_flag, creature_flag, endurance, (unsigned long long)postal_id);
             MyResult r = {0};
             ok = select1(d, &s, &r) && r.nrow == 1 && my_i64(&r, 0, 0, 0) == 1;
             if (!ok) snprintf(err, ERRBUF, "邮件附件回读不一致，已回滚");
@@ -322,6 +328,14 @@ fail:
 // login_account_3.login_status>=1 的账号下角色。item_id=0 时只发文本。
 int db_send_mail_bulk(Db *d, int online_only, const char *sender, const char *text,
                       u32 item_id, u32 num, int avata_flag, int creature_flag, u32 *sent, Err err) {
+    GrantItem item = {0};
+    item.id = item_id; item.num = num ? num : 1; item.type = IT_STACK;
+    return db_send_mail_bulk_item(d, online_only, sender, text, item_id ? &item : NULL,
+                                 avata_flag, creature_flag, sent, err);
+}
+
+int db_send_mail_bulk_item(Db *d, int online_only, const char *sender, const char *text,
+                          const GrantItem *item, int avata_flag, int creature_flag, u32 *sent, Err err) {
     if (sent) *sent = 0;
     Str s = {0};
     str_cat(&s, "SELECT charac_no,m_id FROM taiwan_cain.charac_info WHERE delete_flag=0");
@@ -340,13 +354,8 @@ int db_send_mail_bulk(Db *d, int online_only, const char *sender, const char *te
         c.no = cno;
         c.mid = (u32)my_u64(&r, i, 1, 0);
         int ok;
-        if (item_id) {
-            GrantItem g;
-            memset(&g, 0, sizeof(g));
-            g.id = item_id;
-            g.num = num ? num : 1;
-            g.type = IT_STACK;
-            ok = db_send_item_mail_ex(d, &c, sender, text, &g, avata_flag, creature_flag, err);
+        if (item) {
+            ok = db_send_item_mail_ex(d, &c, sender, text, item, avata_flag, creature_flag, err);
         } else {
             ok = db_send_text_mail(d, &c, sender, text, err);
         }

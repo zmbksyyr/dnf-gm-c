@@ -1368,6 +1368,19 @@ const char *pvf_item_path(Pvf *p, u32 id, char *out, int cap) {
     return out;
 }
 
+u32 pvf_item_usable_period(Pvf *p, u32 id) {
+    if (!p || !p->opened) return 0;
+    item_leafs(p);
+    int i = key_index(&p->items, id);
+    if (i < 0 || p->ileaf[i] < 0) return 0;
+    Buf data = {0};
+    u32 period = 0;
+    if (pvf_read(p, &p->leafs[p->ileaf[i]], &data))
+        stk_ints(p, &data, "[usable period]", &period, 1);
+    buf_free(&data);
+    return period;
+}
+
 // [icon] 段：一个字符串（img 路径）+ 一个数（帧号）。别的段不管。
 int pvf_item_icon(Pvf *p, u32 id, char *img, int cap, int *frame) {
     img[0] = 0;

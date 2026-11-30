@@ -19,6 +19,17 @@ const char *item_type_name(u8 t) {
 
 int item_type_valid(u8 t) { return t <= 7 || t == IT_EMBLEM || t == IT_EXPERT; }
 
+int item_period_end_day(u32 period, i64 now, u16 *day) {
+    *day = 0;
+    if (!period) return 1;
+    const i64 epoch = 0x44a54a80;
+    if (now < epoch) return 0;
+    i64 end = (now - epoch) / 86400 + period;
+    if (end > UINT16_MAX) return 0;
+    *day = (u16)end;
+    return 1;
+}
+
 void item_hex(const Item *it, char *out, int cap) {
     static const char *hd = "0123456789ABCDEF";
     int o = 0;

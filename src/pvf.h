@@ -111,6 +111,7 @@ enum {
 };
 int         pvf_item_kind(const Pvf *p, u32 id);
 u32         pvf_item_stack_limit(const Pvf *p, u32 id);   // 0 = 没声明上限（装备多如此）
+u32         pvf_item_usable_period(Pvf *p, u32 id);      // [usable period] 天数；0 = 未声明
 const char *pvf_kind_name(int kind);
 
 const char *pvf_item_name(const Pvf *p, u32 id);
