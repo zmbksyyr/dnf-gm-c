@@ -1229,8 +1229,7 @@ int db_set_lev(Db *d, const Charac *c, int lev, i64 exp, Err err) {
         if(!ok) snprintf(err,ERRBUF,"等级已保存，清除处罚失败：%s",d->err);
         return ok;
     }
-    if (!db_require_offline(d, c->mid, err)) return 0;
-    if (!db_tx_begin(d, err)) return 0;
+    if (!char_edit_begin(d, c, "改等级/经验", err)) return 0;
     Str s = {0}; MyResult r = {0};
     str_catf(&s, "UPDATE taiwan_cain.charac_info c JOIN taiwan_cain.charac_stat s "
                 "ON s.charac_no=c.charac_no SET c.lev=%d,c.exp=%llu,s.exp=%llu "
@@ -1253,6 +1252,7 @@ int db_set_lev(Db *d, const Charac *c, int lev, i64 exp, Err err) {
     }
     my_free(&r); str_free(&s);
     if (!ok) goto fail;
+    if (!db_view_set_level(d, c->mid, c->no, err)) goto fail;
     // 惩罚记录可能本来就没有（DELETE 影响 0 行是正常的），所以不走 db_exec
     str_catf(&s, "DELETE FROM d_taiwan.member_punish_info WHERE m_id=%u", c->mid);
     ok = run(d, &s);

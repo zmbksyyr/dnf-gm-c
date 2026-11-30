@@ -942,7 +942,7 @@ static void vec_free_strs(Vec *v) {
 
 // 把某个角色补回账号的槽位视图。缺槽的角色在 charac_info 里明明有行，
 // 客户端也画不出来（charac_count 还是旧的）——角色备份还原后必须补这一步。
-enum { VIEW_CLONE, VIEW_NAME, VIEW_JOB };
+enum { VIEW_CLONE, VIEW_NAME, VIEW_JOB, VIEW_LEVEL };
 
 static int view_sync_char(Db *d, u32 mid, u32 cno, u32 template_no, int fields, Err err) {
     Str s = {0};
@@ -1023,7 +1023,7 @@ static int view_sync_char(Db *d, u32 mid, u32 cno, u32 template_no, int fields, 
         else memset(slot, 0, CV_SLOT);
     }
     wr32(slot + 0, cno);
-    if (fields != VIEW_JOB) {
+    if (fields == VIEW_CLONE || fields == VIEW_NAME) {
         memset(slot + 4, 0, CV_NAME);
         size_t nl = strlen(name);
         if (nl > CV_NAME) {
@@ -1032,11 +1032,11 @@ static int view_sync_char(Db *d, u32 mid, u32 cno, u32 template_no, int fields, 
         }
         memcpy(slot + 4, name, nl);
     }
-    if (fields != VIEW_NAME) {
+    if (fields == VIEW_CLONE || fields == VIEW_JOB) {
         slot[24] = (u8)job;
         slot[25] = (u8)grow;
     }
-    if (fields == VIEW_CLONE) wr16(slot + 26, (u16)lev);
+    if (fields == VIEW_CLONE || fields == VIEW_LEVEL) wr16(slot + 26, (u16)lev);
 
     Buf pk = {0};
     zlib_pack(plain.p, plain.n, &pk);
@@ -1092,6 +1092,10 @@ int db_view_set_name(Db *d, u32 mid, u32 cno, Err err) {
 
 int db_view_set_job(Db *d, u32 mid, u32 cno, Err err) {
     return view_sync_char(d, mid, cno, cno, VIEW_JOB, err);
+}
+
+int db_view_set_level(Db *d, u32 mid, u32 cno, Err err) {
+    return view_sync_char(d, mid, cno, cno, VIEW_LEVEL, err);
 }
 
 // 按 m_id 归属的表必须手工列，不能自动发现：那一列只说明「属于某个账号」，

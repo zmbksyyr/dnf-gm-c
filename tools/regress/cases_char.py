@@ -1488,6 +1488,7 @@ def lev_reject(ctx):
         hit = _wait_log(mark, ["设置等级", "失败"], 25.0)
         ctx.ok("改等级被拒（日志有「设置等级 失败」）", bool(hit),
                hit or _log_since(mark)[-200:])
+        ctx.shot("level_rejected")
         ctx.check("库里 lev 没被改", _lev(ctx, cno), row0[2])
         # 让回滚重载跑完再探；状态栏那一下会被别的提示盖掉，这里只当同步用
         _wait_loaded(ctx, 8.0)
@@ -1500,6 +1501,7 @@ def lev_reject(ctx):
         hit2 = _wait_log(mark2, ["设置等级", "失败"], 14.0)
         ctx.ok("第二次仍然真的发了写库（说明快照里的 lev 已退回库里的 %d）" % row0[2],
                bool(hit2), hit2 or "(日志里没有，说明被「值没变就不发」挡住了)")
+        ctx.shot("level_rejected_retry")
         ctx.check("库里 lev 仍然是 %d" % row0[2], _lev(ctx, cno), row0[2])
         ctx.ok("进程仍然活着", ctx.proc.poll() is None, "poll=%s" % (ctx.proc.poll(),))
     finally:

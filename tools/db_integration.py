@@ -1915,6 +1915,53 @@ class DataTests(unittest.TestCase):
                 row = self.cur.fetchone(); cols = [d[0] for d in self.cur.description]
                 self.assertEqual({k: v for k, v in zip(cols, row) if k in before[table]}, before[table])
 
+    def test_level_existing_selection_slot_and_atomic_rollback(self):
+        with self.level_fixture():
+            self.assertEqual(self.one('SELECT COUNT(*) FROM taiwan_cain.charac_view WHERE m_id=%s', (TEST_NO,)), 0)
+            plain = bytearray((i * 17 + 3) % 256 for i in range(148 * 2))
+            struct.pack_into('<I', plain, 0, TEST_NO)
+            struct.pack_into('<I', plain, 148, TEST_NO + 1)
+            prefix = b'\x12\x34\x56\x78'
+            def packed(data): return prefix + zlib.compress(data)
+            def view():
+                self.cur.execute('SELECT info,charac_count FROM taiwan_cain.charac_view WHERE m_id=%s', (TEST_NO,))
+                return self.cur.fetchone()
+            try:
+                self.cur.execute('INSERT INTO taiwan_cain.charac_view(m_id,info,charac_count) VALUES(%s,%s,7)', (TEST_NO, packed(plain)))
+                for level in (1, 60, 127):
+                    for _ in range(2):
+                        r = self.probe('level-exp', TEST_NO, TEST_NO, level, 150172894)
+                        self.assertEqual(r.returncode, 0, r.stderr)
+                        self.assertEqual(self.level_values(), (level, 150172894, 150172894))
+                        blob, count = view(); expected = plain.copy()
+                        struct.pack_into('<H', expected, 26, level)
+                        self.assertEqual(blob[:4], prefix); self.assertEqual(count, 7)
+                        self.assertEqual(zlib.decompress(blob[4:]), expected)
+                before, old_view = self.level_values(), view()
+                for body in ("SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='audit level slot failure'", 'SET NEW.info=OLD.info'):
+                    with self.trigger('taiwan_cain.charac_view', 'UPDATE', body):
+                        r = self.probe('level-exp', TEST_NO, TEST_NO, 60, 150172894)
+                    self.assertNotEqual(r.returncode, 0, r.stdout)
+                    self.assertEqual(self.level_values(), before); self.assertEqual(view(), old_view)
+                self.cur.execute('INSERT INTO d_taiwan.member_punish_info (m_id) VALUES (%s)', (TEST_NO,))
+                with self.trigger('d_taiwan.member_punish_info', 'DELETE', "SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='audit late level failure'"):
+                    r = self.probe('level-exp', TEST_NO, TEST_NO, 60, 150172894)
+                self.assertNotEqual(r.returncode, 0, r.stdout)
+                self.assertEqual(self.level_values(), before); self.assertEqual(view(), old_view)
+                self.cur.execute('UPDATE taiwan_cain.charac_view SET info=%s WHERE m_id=%s', (prefix + b'broken-zlib', TEST_NO))
+                damaged = view(); r = self.probe('level-exp', TEST_NO, TEST_NO, 60, 150172894)
+                self.assertNotEqual(r.returncode, 0, r.stdout)
+                self.assertEqual(self.level_values(), before); self.assertEqual(view(), damaged)
+                missing = plain.copy(); struct.pack_into('<I', missing, 0, TEST_NO + 2)
+                self.cur.execute('UPDATE taiwan_cain.charac_view SET info=%s WHERE m_id=%s', (packed(missing), TEST_NO))
+                missing_view = view(); r = self.probe('level-exp', TEST_NO, TEST_NO, 60, 150172894)
+                self.assertEqual(r.returncode, 0, r.stderr); self.assertEqual(view(), missing_view)
+                self.cur.execute('DELETE FROM taiwan_cain.charac_view WHERE m_id=%s', (TEST_NO,))
+                r = self.probe('level-exp', TEST_NO, TEST_NO, 60, 150172894)
+                self.assertEqual(r.returncode, 0, r.stderr); self.assertIsNone(view())
+            finally:
+                self.cur.execute('DELETE FROM taiwan_cain.charac_view WHERE m_id=%s', (TEST_NO,))
+
     def test_level_second_table_failure_rolls_back_first(self):
         with self.level_fixture() as before:
             with self.trigger("taiwan_cain.charac_stat", "UPDATE",
