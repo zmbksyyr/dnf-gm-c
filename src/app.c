@@ -561,8 +561,8 @@ void app_list_chars(const char *kw) {
 
 // 轮询：一条查询拿回全部角色的最新状态（新建/改名/升级/在线都会反映）。
 // 它是「左栏」的唯一数据源 —— 列表、在线人数、角色卡都只看 g.chars，
-// 所以这里只更新 g.chars 让列表重排，绝不碰 data_ver：g.cur/g.data 是当前角色的
-// 快照，玩家自己在游戏里升级、GM 页正开着的表单都不该被这几秒一次的轮询冲掉。
+// 平时只更新 g.chars，不刷新当前表单；角色退出游戏后才重载完整快照，
+// 避免刚开放的离线编辑把游戏最后存档覆盖成退出前的旧物品。
 static int chars_differs(const Vec *a, const Vec *b) {
     if (a->n != b->n) return 1;
     for (int i = 0; i < a->n; i++) {
@@ -601,10 +601,12 @@ static void chars_apply(void) {
     g.char_total = s_chars_total_next;
     // 列表可能插了新角色/少了角色，选中索引跟着角色编号重新定位
     g.sel = -1;
+    int reload = -1;
     for (int i = 0; i < g.chars.n; i++) {
         Charac *c = VEC_AT(&g.chars, Charac, i);
         if (g.char_ok && c->no == g.cur.no) {
             g.sel = i;
+            if (g.cur.online && !c->online) reload = i;
             // 在线状态是写库的闸门（游戏在线时改库会被它覆盖回去），必须实时；
             // 等级/职业的实时值留在 g.chars 里给角色卡用，快照 g.cur 不动。
             g.cur.online = c->online;
@@ -613,6 +615,7 @@ static void chars_apply(void) {
         }
     }
     g.chars_ver++;
+    if (reload >= 0) app_select_char(reload);
 }
 
 
