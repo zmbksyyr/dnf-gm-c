@@ -715,16 +715,18 @@ end,function(encoded)
             local maximum=tonumber(ffi.C.DNF_GM_MaxFatigue(ptr))
             local premium=tonumber(ffi.C.DNF_GM_MaxPremiumFatigue(ptr))
             if maximum>0 and maximum<=32767 and premium<=32767 then
-                receipt.before,receipt.after=tonumber(ffi.C.DNF_GM_Fatigue(ptr)),maximum
+                -- Original CheckFatigue compares consumed fatigue with its
+                -- maximum. Zero restores the regular and premium allowances.
+                receipt.before,receipt.after=tonumber(ffi.C.DNF_GM_Fatigue(ptr)),0
                 receipt.before_used=tonumber(ffi.C.DNF_GM_UsedFatigue(ptr))
-                receipt.before_premium,receipt.after_premium=tonumber(ffi.C.DNF_GM_PremiumFatigue(ptr)),premium
+                receipt.before_premium,receipt.after_premium=tonumber(ffi.C.DNF_GM_PremiumFatigue(ptr)),0
                 receipt.state,receipt.note='unknown','apply_failed'
                 local ok=pcall(function()
-                    ffi.C.DNF_GM_SetFatigue(ptr,maximum)
-                    ffi.C.DNF_GM_SetPremiumFatigue(ptr,premium)
+                    ffi.C.DNF_GM_SetFatigue(ptr,0)
+                    ffi.C.DNF_GM_SetPremiumFatigue(ptr,0)
                     ffi.C.DNF_GM_ResetUsedFatigue(ptr)
-                    assert(tonumber(ffi.C.DNF_GM_Fatigue(ptr))==maximum and
-                        tonumber(ffi.C.DNF_GM_PremiumFatigue(ptr))==premium and
+                    assert(tonumber(ffi.C.DNF_GM_Fatigue(ptr))==0 and
+                        tonumber(ffi.C.DNF_GM_PremiumFatigue(ptr))==0 and
                         tonumber(ffi.C.DNF_GM_UsedFatigue(ptr))==0,'fatigue readback differs')
                     ffi.C.DNF_GM_SendFatigue(ptr)
                     ffi.C.DNF_GM_SaveCharac(ptr)

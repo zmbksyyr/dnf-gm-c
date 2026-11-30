@@ -1680,7 +1680,7 @@ finish:
     my_free(&r); str_free(&q); return ok;
 }
 
-// The pinned original game stores remaining fatigue, not consumed fatigue.
+// The original game stores consumed fatigue; zero restores the allowance.
 int db_set_fatigue(Db *d, const Charac *c, Err err) {
     int online=0;
     if(!db_account_online(d,c->mid,&online,err)) return 0;
@@ -1690,10 +1690,9 @@ int db_set_fatigue(Db *d, const Charac *c, Err err) {
     }
     if(!db_require_offline(d,c->mid,err)) return 0;
     Str s={0};MyResult r={0};u64 affected=0;
-    // Both fields and the offline/ownership checks belong to the same write.
-    // Preserve premium fatigue; only the active game knows current entitlement.
+    // Reset consumed amounts without changing the account's entitlement.
     str_catf(&s,"UPDATE taiwan_cain.charac_info c JOIN taiwan_cain.charac_stat s "
-        "ON s.charac_no=c.charac_no SET c.fatigue=c.max_fatigue,s.fatigue=c.max_fatigue,s.used_fatigue=0 "
+        "ON s.charac_no=c.charac_no SET c.fatigue=0,s.fatigue=0,s.used_fatigue=0,s.premium_fatigue=0 "
         "WHERE c.charac_no=%u AND c.m_id=%u AND c.delete_flag=0 AND c.max_fatigue BETWEEN 1 AND 32767 "
         "AND NOT EXISTS (SELECT 1 FROM taiwan_login.login_account_3 l WHERE l.m_id=c.m_id AND l.login_status>=1)",c->no,c->mid);
     int ok=run_aff(d,&s,&affected);
@@ -1701,8 +1700,8 @@ int db_set_fatigue(Db *d, const Charac *c, Err err) {
         str_clear(&s);
         str_catf(&s,"SELECT 1 FROM taiwan_cain.charac_info c JOIN taiwan_cain.charac_stat s "
             "ON s.charac_no=c.charac_no WHERE c.charac_no=%u AND c.m_id=%u AND c.delete_flag=0 "
-            "AND c.max_fatigue BETWEEN 1 AND 32767 AND c.fatigue=c.max_fatigue AND s.fatigue=c.max_fatigue "
-            "AND s.used_fatigue=0 AND NOT EXISTS (SELECT 1 FROM taiwan_login.login_account_3 l "
+            "AND c.max_fatigue BETWEEN 1 AND 32767 AND c.fatigue=0 AND s.fatigue=0 "
+            "AND s.used_fatigue=0 AND s.premium_fatigue=0 AND NOT EXISTS (SELECT 1 FROM taiwan_login.login_account_3 l "
             "WHERE l.m_id=c.m_id AND l.login_status>=1)",c->no,c->mid);
         ok=select1(d,&s,&r) && r.nrow==1;
         if(!ok) snprintf(err,ERRBUF,"疲劳未写入：账号已上线、归属变化、上限无效或角色记录缺失");

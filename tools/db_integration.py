@@ -2987,7 +2987,7 @@ class DataTests(unittest.TestCase):
             finally:
                 self.cur.execute('DELETE FROM '+table+' WHERE charac_no=%s',(cid,))
 
-    def test_fatigue_remaining_value_and_offline_guards(self):
+    def test_fatigue_consumed_reset_and_offline_guards(self):
         with self.bubble_fixture() as (ids, mid, _):
             cid=ids[0]
             table='taiwan_cain.charac_stat'
@@ -3005,9 +3005,10 @@ class DataTests(unittest.TestCase):
                 self.assertEqual(values(),before)
                 r=self.probe('fatigue',cid,mid)
                 self.assertEqual(r.returncode,0,r.stderr)
-                self.assertEqual(values(),(156,156,156,0,7))
+                self.assertEqual(values(),(0,156,0,0,0))
                 r=self.probe('fatigue',cid,mid)
                 self.assertEqual(r.returncode,0,r.stderr)
+                self.assertEqual(values(),(0,156,0,0,0))
                 # max_fatigue is signed SMALLINT; non-strict MySQL clamps 32768.
                 for invalid in (-1,0):
                     self.cur.execute('UPDATE taiwan_cain.charac_info SET max_fatigue=%s WHERE charac_no=%s', (invalid,cid))

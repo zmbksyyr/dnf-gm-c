@@ -744,9 +744,6 @@ def _one_key(ctx, snap, cno, label, cid, table, col, target, dirty):
         ctx.skip("%s：脏值 %s 没写进去，无从判断按钮有没有生效" % (label, dirty))
         return
     want = target
-    if want is None:                     # 补满疲劳：目标是当前的 max_fatigue
-        want = ctx.q1("SELECT max_fatigue FROM taiwan_cain.charac_info WHERE charac_no=%s",
-                      (cno,))
     core.press(h, 0)
     ctx.check("%s：脏值 %s 被改成 %s" % (label, dirty, want),
               _until(lambda: ctx.q1(sel, (cno,)), want, 10.0), want)
@@ -766,7 +763,7 @@ def gm_btn_one_key(ctx):
         # 同一动作会连带写同表的其它列，一并快照还原
         _take_soft(ctx, snap, "taiwan_cain_2nd.skill", "charac_no", cno,
                    ("remain_sp_2nd", "remain_sfp_1st", "remain_sfp_2nd"))
-        _take_soft(ctx, snap, "taiwan_cain.charac_stat", "charac_no", cno, ("fatigue", "used_fatigue",))
+        _take_soft(ctx, snap, "taiwan_cain.charac_stat", "charac_no", cno, ("fatigue", "used_fatigue", "premium_fatigue"))
         _take_soft(ctx, snap, "taiwan_cain.charac_info", "charac_no", cno, ("fatigue", "expert_job"))
         # The expert button correctly refuses characters without a profession.
         # Exercise profession 1 against this instance's PVF curve.
@@ -784,7 +781,7 @@ def gm_btn_one_key(ctx):
                 ("解锁装备等级", G["UNLOCK"], "taiwan_cain.charac_manage_info",
                  "max_equip_level", _lev_max(), 10),
                 ("满专家", G["EXPERT"], "taiwan_cain.charac_stat", "expert_job_exp", expert_target, 7),
-                ("补满疲劳", G["FATIGUE"], "taiwan_cain.charac_stat", "fatigue", None, 7)):
+                ("补满疲劳", G["FATIGUE"], "taiwan_cain.charac_stat", "fatigue", 0, 7)):
             _one_key(ctx, snap, cno, label, cid, table, col, target, dirty)
     finally:
         snap.restore()
