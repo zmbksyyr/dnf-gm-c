@@ -108,6 +108,7 @@ enum {
     PK_AVATAR,       // avatar 目录或 equipment type 含 avatar → 时装
     PK_CREATURE,     // equipment type = [creature]        → 宠物物品
     PK_CREATURE_EQUIP,// equipment type = [artifact ...]    → 宠物装备
+    PK_CREATURE_STACK,// stackable type = [feed]/[creature] → 宠物消耗品
 };
 int         pvf_item_kind(const Pvf *p, u32 id);
 u32         pvf_item_stack_limit(const Pvf *p, u32 id);   // 0 = 没声明上限（装备多如此）

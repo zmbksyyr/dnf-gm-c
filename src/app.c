@@ -427,6 +427,7 @@ u8 app_item_type(u32 id) {
         case PK_QUEST:    return IT_QUEST;
         case PK_CREATURE: return IT_CREATURE;
         case PK_CREATURE_EQUIP: return IT_CREATURE_EQUIP;
+        case PK_CREATURE_STACK: return IT_CREATURE_STACK;
         case PK_STACK:    return IT_STACK;
         default:          return IT_STACK;
     }
@@ -443,6 +444,7 @@ const char *app_item_type_text(u32 id) {
         case PK_QUEST:    return "任务材料";
         case PK_CREATURE: return "宠物";
         case PK_CREATURE_EQUIP: return "宠物装备";
+        case PK_CREATURE_STACK: return "宠物消耗品";
         case PK_STACK:    return "消耗品";
         default:          return "消耗品(未知编号)";
     }
@@ -467,7 +469,9 @@ int app_attach_kind(u32 id) {
     if (g.pvf_ok) {
         switch (pvf_item_kind(&g.pvf, id)) {
             case PK_AVATAR:   return ACK_AVATAR;
-            case PK_CREATURE: return ACK_CREATURE;
+            case PK_CREATURE:
+            case PK_CREATURE_EQUIP:
+            case PK_CREATURE_STACK: return ACK_CREATURE;
             default: break;
         }
     }
@@ -1098,7 +1102,7 @@ static int w_grant(void *ctx, Err err) {
             // 会留下过时的 IT_STACK，照它写会落错背包区段。
             u8 ty = app_item_type(n->id);
             int attach = app_attach_kind(n->id);
-            int separate = attach != ACK_ITEM;
+            int separate = attach == ACK_AVATAR || (attach == ACK_CREATURE && ty != IT_CREATURE_STACK);
             int stackable = (ty != IT_EQUIP && ty != IT_CREATURE_EQUIP);
             u32 lim = stackable ? app_item_stack_limit(n->id) : 0;
             u32 total = stackable ? (n->num ? n->num : 1) : n->num;

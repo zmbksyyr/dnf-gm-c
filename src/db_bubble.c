@@ -222,9 +222,10 @@ int db_bubble_tick(Db *d, const BubbleCfg *cfg, BubblePaid *paid, Err err) {
         GrantItem item = {0};
         item.id = cfg->item;
         item.usable_period = cfg->item_period;
-        item.type = IT_STACK;
-        item.num = cfg->avatar || cfg->creature ? 1U : (u32)cfg->itemnum;
-        int copies = cfg->avatar || cfg->creature ? cfg->itemnum : 1;
+        item.type = cfg->item_type;
+        int separate = cfg->avatar || (cfg->creature && item.type != IT_CREATURE_STACK);
+        item.num = separate ? 1U : (u32)cfg->itemnum;
+        int copies = separate ? cfg->itemnum : 1;
         for (int j = 0; ok && j < copies; j++) {
             if (db_cancelled()) { snprintf(err, ERRBUF, "已取消"); ok = 0; break; }
             ok = db_send_item_mail_ex(d, &c, "泡点", "泡点奖励", &item,

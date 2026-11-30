@@ -171,6 +171,7 @@ void app_bubble_tick(void) {
                 .dpoint = g.cfg.bubble_dpoint, .dcoin = g.cfg.bubble_dcoin,
                 .item = g.cfg.bubble_item, .itemnum = g.cfg.bubble_itemnum,
                 .item_period = app_item_usable_period(g.cfg.bubble_item),
+                .item_type = app_item_type(g.cfg.bubble_item),
                 .tno = g.cfg.bubble_tno
             };
             int kind = app_attach_kind(s_bubble_run.item);

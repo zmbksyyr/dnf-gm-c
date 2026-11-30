@@ -225,16 +225,18 @@ int db_send_item_mail_ex(Db *d, const Charac *c, const char *sender, const char 
                          const GrantItem *g, int avata_flag, int creature_flag, Err err) {
     if (!g || !g->id || !g->num || (avata_flag != 0 && avata_flag != 1) ||
         (creature_flag != 0 && creature_flag != 1) || (avata_flag && creature_flag) ||
-        ((avata_flag || creature_flag) && g->num != 1)) {
+        ((avata_flag || (creature_flag && g->type != IT_CREATURE_STACK)) && g->num != 1)) {
         snprintf(err, ERRBUF, "邮件附件编号、数量或类型无效，未发放"); return 0;
     }
+    // 原服的宠物邮件路由也接收 type 6/7；只有宠物本体需要 creature_items 实例。
+    int creature_row = creature_flag && g->type != IT_CREATURE_EQUIP && g->type != IT_CREATURE_STACK;
     u16 endurance = g->dur;
-    if (!avata_flag && !creature_flag && g->usable_period &&
+    if (!avata_flag && !creature_row && g->usable_period &&
         !item_period_end_day(g->usable_period, (i64)time(NULL), &endurance)) {
         snprintf(err, ERRBUF, "物品有效期超出原游戏可保存范围，未发放"); return 0;
     }
     // 正文、附件行、postal 必须同生共死：附件先落库而 postal 失败会留下占格的孤儿行
-    const char *item_table = avata_flag ? "user_items" : creature_flag ? "creature_items" : NULL;
+    const char *item_table = avata_flag ? "user_items" : creature_row ? "creature_items" : NULL;
     if (!mail_send_begin(d, c, 1, item_table, err)) return 0;
     u64 letter_id = 0;
     if (!mail_insert_letter(d, c, sender, text, &letter_id, err)) goto fail;
@@ -243,7 +245,7 @@ int db_send_item_mail_ex(Db *d, const Charac *c, const char *sender, const char 
     game_text_literal(&es, sender ? sender : "GM");
     Str s = {0};
 
-    // 附件落点：普通物品 add_info 存数量；时装/宠物要先建一行再取 ui_id 作为 add_info
+    // 普通物品和宠物装备/消耗品存数量；时装/宠物本体先建实例，再存 ui_id。
     u64 add_info = (u64)g->num;
     if (avata_flag) {
         char ts0[32];
@@ -256,7 +258,7 @@ int db_send_item_mail_ex(Db *d, const Charac *c, const char *sender, const char 
         if (!run(d, &s)) { snprintf(err, ERRBUF, "建时装行：%s", d->err); str_free(&s); str_free(&es); goto fail; }
         if (!mail_insert_id(d, &add_info, err)) { str_free(&s); str_free(&es); goto fail; }
         str_clear(&s);
-    } else if (creature_flag) {
+    } else if (creature_row) {
         char ts0[32];
         now_str(ts0, sizeof(ts0), "%Y-%m-%d %H:%M:%S");
         str_catf(&s,

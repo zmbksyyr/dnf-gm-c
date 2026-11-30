@@ -151,6 +151,7 @@ typedef struct {
     u32  tno;         // 指定角色 charac_no / 指定账号 m_id
     int  avatar, creature;  // 物品邮件附件类型，由调用方判定
     u32  item_period;
+    u8   item_type;
 } BubbleCfg;
 typedef struct {
     u32 chars, accounts;  // 已确认收到角色奖励 / 账号奖励的人数

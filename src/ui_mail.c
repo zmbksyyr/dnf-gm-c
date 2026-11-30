@@ -18,6 +18,7 @@ static const char *kMailTarget[] = {"当前角色", "全服", "在线玩家"};
 //   普通 → 直接把数量写进 postal.add_info
 //   时装 → 先在 user_items 建一行，拿 ui_id 当 add_info（avata_flag=1）
 //   宠物 → 先在 creature_items 建一行，拿 ui_id 当 add_info（creature_flag=1）
+//   宠物装备/消耗品 → creature_flag=1，add_info 仍存数量，不建宠物实例。
 // 三者的 ID 空间互相独立，选错就是把时装当普通道具发出去，收的人拿到一件废道具。
 // 所以这一格不由人填：填了 ID 就由 PVF 判定，判不出来一律按「普通」兜。
 enum { AK_ITEM = 0, AK_AVATA = 1, AK_CREATURE = 2 };
@@ -46,7 +47,7 @@ static void mail_type_sync(void) {
     if (!m_aid || !m_atype) return;
     u32 id = ui_int(m_aid) > 0 ? (u32)ui_int(m_aid) : 0;
     int k = attach_kind_of(id);
-    ui_text(m_atype, kAttachText[k]);
+    ui_text(m_atype, k == AK_CREATURE ? app_item_type_text(id) : kAttachText[k]);
     ui_text(m_hint, kAttachIdLab[k]);
 }
 
@@ -62,6 +63,7 @@ typedef struct {
     int  avata;      // 派生：atype==1
     int  creature;   // 派生：atype==2
     u32  usable_period;
+    u8   item_type;
     char text[512];
 } MailCtx;
 static MailCtx mc;
@@ -76,7 +78,7 @@ static int mail_work(void *ctx, Err err) {
             GrantItem gi = {0};
             gi.id = c->iid;
             gi.num = (u32)(c->inum > 0 ? c->inum : 1);
-            gi.type = IT_STACK;
+            gi.type = c->item_type;
             gi.usable_period = c->usable_period;
             if (c->target == 0) {
                 return db_send_item_mail_ex(&g.db, &g.cur, "GM", c->text, &gi, c->avata, c->creature, err);
@@ -211,6 +213,7 @@ static LRESULT mail_on(Page *p, UINT m, WPARAM wp, LPARAM lp) {
             mc.avata = (mc.atype == AK_AVATA);
             mc.creature = (mc.atype == AK_CREATURE);
             mc.iid = id;
+            mc.item_type = app_item_type(id);
             mc.usable_period = app_item_usable_period(id);
             int inum = ui_int(m_anum) > 0 ? ui_int(m_anum) : 1;
             // 附件数量受堆叠上限约束：超了服务端判「物品数量错误」，收件人取不出来

@@ -123,7 +123,8 @@ static void br_fill(BrCtx *c) {
         if (!*nm) continue;
         int kind = pvf_item_kind(&g.pvf, id);
         int hit = (c->cat == BR_PET) ? (kind == PK_CREATURE || id_in_creids(id)) :
-                  (kind == want || (c->cat == BR_EQUIP && kind == PK_CREATURE_EQUIP));
+                  (kind == want || (c->cat == BR_EQUIP && kind == PK_CREATURE_EQUIP) ||
+                   (c->cat == BR_STACK && kind == PK_CREATURE_STACK));
         if (!hit) continue;
         c->total++;
         if (kw[0] && !nm_match(nm, kw) && !id_match(id, kw)) continue;

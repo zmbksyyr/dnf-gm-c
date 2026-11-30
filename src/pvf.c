@@ -2,7 +2,7 @@
 #include "pvf.h"
 
 #define XOR_KEY 0x81A79011u
-#define CACHE_MAGIC "PVFCA\0"   // A：职业及转职名称取自 [growtype name]
+#define CACHE_MAGIC "PVFCB\0"   // B：按 stackable type 区分宠物消耗品
 #define CACHE_MAGIC_LEN 6
 
 // ---------------- 解密 ----------------
@@ -699,6 +699,10 @@ static void lst_into_idtab(Pvf *p, const char *lst_path, const char *base_dir, I
                      !strcmp(str_c(&eqtype), "[artifact blue]") ||
                      !strcmp(str_c(&eqtype), "[artifact green]")) ib->cur_kind = PK_CREATURE_EQUIP;
             else if (strstr(str_c(&eqtype), "avatar")) ib->cur_kind = PK_AVATAR;
+        } else if (kof == kind_of_stack) {
+            stk_field_any(p, &c, "[stackable type]", &eqtype);
+            if (!strcmp(str_c(&eqtype), "[feed]") ||
+                !strcmp(str_c(&eqtype), "[creature]")) ib->cur_kind = PK_CREATURE_STACK;
         }
         ib_add(ib, lp->id, name.n ? name.p : "", stk);
     }
@@ -1282,6 +1286,7 @@ const char *pvf_kind_name(int kind) {
         case PK_AVATAR: return "时装";
         case PK_CREATURE: return "宠物";
         case PK_CREATURE_EQUIP: return "宠物装备";
+        case PK_CREATURE_STACK: return "宠物消耗品";
         default: return "未知";
     }
 }
