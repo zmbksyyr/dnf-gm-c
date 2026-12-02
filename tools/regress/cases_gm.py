@@ -1207,8 +1207,6 @@ def gm_numkey(ctx):
         u.ShowWindow(ctx.main, 9)                     # SW_RESTORE
         u.SetForegroundWindow(ctx.main)
         time.sleep(0.5)
-        ctx.ok("前台窗口是主窗口", u.GetForegroundWindow() == ctx.main,
-               "前台 %r，主窗口 %r" % (u.GetForegroundWindow(), ctx.main))
         rc = wt.RECT()
         u.GetWindowRect(e, ctypes.byref(rc))
         u.SetCursorPos((rc.left + rc.right) // 2, (rc.top + rc.bottom) // 2)
@@ -1218,6 +1216,9 @@ def gm_numkey(ctx):
         time.sleep(0.3)
         u.SetFocus(e)
         time.sleep(0.2)
+        if not ctx.ok("前台窗口是主窗口", u.GetForegroundWindow() == ctx.main,
+                      "前台 %r，主窗口 %r" % (u.GetForegroundWindow(), ctx.main)):
+            return
         if not ctx.ok("焦点在金币框", u.GetFocus() == e, "焦点 %r" % (u.GetFocus(),)):
             return
         # 清空后依次敲 A（字母）、5（数字）、B（字母）
@@ -1233,7 +1234,8 @@ def gm_numkey(ctx):
             u.SetFocus(field)
             ctx.check(label + "输入框获得焦点", u.GetFocus(), field)
             core.set_text(field, "214748364")
-            u.SendMessageW(field, 0x00B1, -1, -1)  # EM_SETSEL：移到末尾，无选区。
+            u.SendMessageW(field, 0x00B1, 9, 9)  # EM_SETSEL：明确第9位，-1仅移除选区。
+            ctx.check(label + "光标在末尾", u.SendMessageW(field, 0x00B0, 0, 0), 9 | (9 << 16))
             u.SendMessageW(field, WM_CHAR, ord("8"), 0)
             ctx.check(label + "超原游戏上限敲不进去", core.txt(field), "214748364")
             u.SendMessageW(field, WM_CHAR, ord("7"), 0)
