@@ -519,7 +519,9 @@ def log_reverse(ctx):
         return
     ctx.check("页面第一行 == 文件最后一行", box[0][:40], flines[-1][:40])
     info = core.txt(ctx.ctl(core.PID(PAGE_LOG, 4)), 1024)
-    ctx.ok("日志摘要行数与实际文件一致", "共 %d 行" % len(flines) in info, info)
+    with open(_log_file(), "rb") as stream:
+        line_count = len(stream.read().splitlines())
+    ctx.ok("日志摘要行数与实际文件一致", "共 %d 行" % line_count in info, info)
 
 
 @core.case("ui.log_cap", needs=("gui",), group="always",
@@ -535,7 +537,9 @@ def log_cap(ctx):
         return
     path = Path(_log_file())
     marker = "GM-UI-LOG-FIXTURE-" + uuid.uuid4().hex
-    payload = ("\n" + "".join("[%s] sample %04d\n" % (marker, i) for i in range(5005))).encode("utf-8")
+    before = path.read_bytes()
+    prefix = "\n" if before and not before.endswith(b"\n") else ""
+    payload = (prefix + "".join("[%s] sample %04d\n" % (marker, i) for i in range(5005))).encode("utf-8")
     with path.open("ab") as stream:
         stream.write(payload)
     try:
@@ -549,8 +553,9 @@ def log_cap(ctx):
         ctx.check("最旧显示行与截断边界一致", box[-1], flines[-5000])
         ctx.check("完整页面顺序与最近5000行一致", box == list(reversed(flines[-5000:])), True)
         info = core.txt(ctx.ctl(core.PID(PAGE_LOG, 4)), 1024)
+        line_count = len(path.read_bytes().splitlines())
         ctx.ok("摘要明确实际行数及显示上限",
-               "共 %d 行" % len(flines) in info and "显示最近 5000 行" in info, info)
+               "共 %d 行" % line_count in info and "显示最近 5000 行" in info, info)
     finally:
         # 保留程序在夹具后继续追加的真实日志；字节锁避免清理时丢掉并发追加。
         with path.open("r+b") as stream:
