@@ -606,7 +606,7 @@ static void scan_show(void) {
 // 两个语义分开，别混：失焦提交按框里这个数写库（和库里当前值比，没变就不发 SQL）；
 // 右边的 + 按钮在当前值上加，加完把结果回写进框 —— 框和库始终是同一份数字，
 // 不会出现「框里是增量、点到别处却当成现值」的歧义。
-// 金币/复活币/账号金币/点券/赠送点券在库里都是 int unsigned，塞不进 2^32。
+// 账号金币/点券/赠送点券按 unsigned 32 位；背包金币/复活币还受原游戏存档的 signed 32 位范围约束。
 #define GM_U32_MAX 4294967295LL
 #define GM_PVP_MAX 2147483647          // Original signed 32-bit win/point fields.
 
@@ -1203,9 +1203,9 @@ static void gm_build(HWND parent) {
     c_money = ui_edit(parent, "", G_MONEY, 0);
     c_coin = ui_edit(parent, "", G_COIN, 0);
     c_accm = ui_edit(parent, "", G_ACCM, 0);
-    // 库里这几列是 int unsigned，框里就只认 0~2^32-1：敲不进去、粘不进来
-    ui_num(c_money, 0, GM_U32_MAX);
-    ui_num(c_coin, 0, GM_U32_MAX);
+    // 背包余额与提交、原游戏存档范围一致，避免允许输入后又在失焦时拒绝。
+    ui_num(c_money, 0, INT32_MAX);
+    ui_num(c_coin, 0, INT32_MAX);
     ui_num(c_accm, 0, GM_U32_MAX);
     // VIP 是 0/1 标记，不是让人手填的文本：勾上 = 开通，取消勾选 = 关掉。
     // 原来是个自由输入框，用户不知道该填什么（填 0？1？日期？），而且只能设不能撤。

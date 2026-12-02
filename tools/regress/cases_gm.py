@@ -1142,17 +1142,17 @@ def gm_qadd_input(ctx):
         ctx.check("字母串规范成 0", _text(money, "0", 3.0), "0")
         ctx.check("库里没被字母串污染", _money(ctx, cno), 30000)
 
-        # 超上限：先夹到 4294967295 再写库
+        # SQL列虽为unsigned，背包金币仍受原游戏signed存档范围约束。
         core.set_text(money, "99999999999")
         _commit(money, 0)
-        ctx.check("超上限夹到 4294967295 并写入",
-                  _until(lambda: _money(ctx, cno), 4294967295), 4294967295)
+        ctx.check("超上限夹到 2147483647 并写入",
+                  _until(lambda: _money(ctx, cno), 2147483647), 2147483647)
         ctx.check("写完框回 0", _text(money, "0"), "0")
 
         # 空框失焦：兜回上一次的值，等于没填，库里不动
         core.set_text(money, "")
         _commit(money, 1.2)
-        ctx.check("空框不动库", _money(ctx, cno), 4294967295)
+        ctx.check("空框不动库", _money(ctx, cno), 2147483647)
 
         # 等级填 0 = 没填，不能把角色打成 0 级 / 1 级
         lev_now = _lev(ctx, cno)
@@ -1227,13 +1227,22 @@ def gm_numkey(ctx):
             u.SendMessageW(e, WM_CHAR, ord(ch), 0)
             time.sleep(0.05)
         ctx.check("字母进不去、数字能进", core.txt(e), "5")
-        # 先填满 4294967295，再敲一位：超上限的那一下应被拒
-        core.set_text(e, "4294967295")
+        # 这一位仍在SQL unsigned列宽内，但会超出原游戏的signed存档范围。
+        core.set_text(e, "214748364")
         time.sleep(0.2)
-        u.SendMessageW(e, WM_CHAR, ord("5"), 0)
+        u.SendMessageW(e, WM_CHAR, ord("8"), 0)
         time.sleep(0.3)
-        ctx.check("超上限敲不进去", core.txt(e), "4294967295")
+        ctx.check("超原游戏上限敲不进去", core.txt(e), "214748364")
+        for label, cid in (("金币", G["MONEY"]), ("复活币", G["COIN"])):
+            field = ctx.ctl(cid)
+            core.set_text(field, "4294967295")
+            ctx.check(label + "粘贴夹到原游戏上限", core.txt(field), "2147483647")
+            core.set_text(field, "0")  # 不让输入观察在关闭/失焦时提交真实写入。
     finally:
+        for cid in (G["MONEY"], G["COIN"]):
+            field = ctx.ctl(cid)
+            if field:
+                core.set_text(field, "0")
         snap.restore()
 
 

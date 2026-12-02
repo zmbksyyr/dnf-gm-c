@@ -713,12 +713,17 @@ def browse_add(ctx):
         e_kw = u.GetDlgItem(d, B_KW)
         if not ctx.ok("列表与筛选框都在", bool(lv) and bool(e_kw)):
             return
-        core.set_text(e_kw, "剑")
-        core.wait_until(lambda: "命中" in core.txt(u.GetDlgItem(d, B_CNT), 256), 10.0, 0.2)
-        n = core.rows(lv)
+        # 当前原PVF可能使用繁体名称；两种实际语言都要能覆盖入队动作。
+        n = 0
+        for keyword in ("剑", "劍"):
+            core.set_text(e_kw, keyword)
+            core.wait_until(lambda: "命中" in core.txt(u.GetDlgItem(d, B_CNT), 256), 10.0, 0.2)
+            n = core.rows(lv)
+            if n:
+                break
         _total, _hit, text = _count_of(d)
         if n <= 0:
-            ctx.skip("这份 PVF 里「剑」没有命中（%s），无从验证入队" % text)
+            ctx.skip("这份 PVF 里「剑/劍」均没有命中（%s），无从验证入队" % text)
             return
         if n > 256:
             # 大型真实 PVF 的「剑」会命中数千条，继续验证实际允许的一批。
