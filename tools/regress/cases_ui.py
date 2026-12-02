@@ -7,6 +7,7 @@ import ctypes
 import ctypes.wintypes as wt
 import os
 import time
+import uuid
 
 from PIL import Image
 
@@ -517,23 +518,53 @@ def log_reverse(ctx):
     if flines is None:
         return
     ctx.check("页面第一行 == 文件最后一行", box[0][:40], flines[-1][:40])
+    info = core.txt(ctx.ctl(core.PID(PAGE_LOG, 4)), 1024)
+    ctx.ok("日志摘要行数与实际文件一致", "共 %d 行" % len(flines) in info, info)
 
 
 @core.case("ui.log_cap", needs=("gui",), group="always",
            desc="日志页的显示上限：只截掉旧的，末尾仍与文件对齐")
 def log_cap(ctx):
-    """验：页面行数不超过文件行数，且页面最后一行能对上文件里的真实行尾。"""
-    flines, box = _read_log_page(ctx)
+    """验：用可识别的文件输入夹具触及上限，真实页面仅显示最新5000行，结束清理。"""
+    from pathlib import Path
+    import msvcrt
+
+    # 先让程序冲刷已有日志，样本仅供日志页读取，不充当业务运行证据。
+    flines, _ = _read_log_page(ctx)
     if flines is None:
         return
-    ctx.check("倒序：页面第一行 == 文件最后一行", box[0][:40], flines[-1][:40])
-    ctx.ok("页面行数不超过文件行数", len(box) <= len(flines),
-           "页面 %d 行 / 文件 %d 行" % (len(box), len(flines)))
-    # 截断只发生在最旧那一侧：页面最后一行要么是整行、要么是某个整行的行尾
-    ctx.ok("页面最后一行能对上文件里的真实行", any(l.endswith(box[-1]) for l in flines),
-           box[-1][:60])
-    if len(box) >= len(flines):
-        ctx.skip("日志未触及显示上限（文件 %d 行 / 页面 %d 行）" % (len(flines), len(box)))
+    path = Path(_log_file())
+    marker = "GM-UI-LOG-FIXTURE-" + uuid.uuid4().hex
+    payload = ("\n" + "".join("[%s] sample %04d\n" % (marker, i) for i in range(5005))).encode("utf-8")
+    with path.open("ab") as stream:
+        stream.write(payload)
+    try:
+        ctx.page(PAGE_GM)
+        flines, box = _read_log_page(ctx)
+        if flines is None:
+            return
+        ctx.ok("日志输入夹具确实超过上限", len(flines) > 5000, "文件 %d 行" % len(flines))
+        ctx.check("真实页面恰好显示最近5000行", len(box), 5000)
+        ctx.check("倒序第一行与文件最后一行一致", box[0], flines[-1])
+        ctx.check("最旧显示行与截断边界一致", box[-1], flines[-5000])
+        ctx.check("完整页面顺序与最近5000行一致", box == list(reversed(flines[-5000:])), True)
+        info = core.txt(ctx.ctl(core.PID(PAGE_LOG, 4)), 1024)
+        ctx.ok("摘要明确实际行数及显示上限",
+               "共 %d 行" % len(flines) in info and "显示最近 5000 行" in info, info)
+    finally:
+        # 保留程序在夹具后继续追加的真实日志；字节锁避免清理时丢掉并发追加。
+        with path.open("r+b") as stream:
+            msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 0x7fffffff)
+            try:
+                data = stream.read()
+                if ctx.check("本轮日志夹具恰好一块", data.count(payload), 1):
+                    stream.seek(0)
+                    stream.write(data.replace(payload, b"", 1))
+                    stream.truncate()
+            finally:
+                stream.seek(0)
+                msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 0x7fffffff)
+        ctx.ok("本轮日志夹具已清理", marker.encode() not in path.read_bytes())
 
 
 # ---------------------------------------------------------------- 连库口令

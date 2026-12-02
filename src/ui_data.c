@@ -1029,7 +1029,7 @@ static void log_load(void) {
     else
         snprintf(info, sizeof(info),
                  "构建 %s · 配置 config\\settings.ini · 日志 %s（共 %d 行）",
-                 stamp, nm ? nm + 1 : path, (int)ln.n);
+                 stamp, nm ? nm + 1 : path, nlines);
     ui_text(l_info, info);
 }
 
