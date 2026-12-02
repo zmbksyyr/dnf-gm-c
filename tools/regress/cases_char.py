@@ -9,9 +9,9 @@ import configparser
 import ctypes
 import ctypes.wintypes as wt
 import glob
-import hashlib
 import os
 import time
+import uuid
 import zlib
 
 from . import core
@@ -34,6 +34,7 @@ CHARAC_INFO = "taiwan_cain.charac_info"
 CHARAC_VIEW = "taiwan_cain.charac_view"
 INVENTORY = "taiwan_cain_2nd.inventory"
 DELIVERY = "taiwan_cain_2nd.cera_shop_delivery_applied"
+APC = "taiwan_cain.charac_tower_despair_apc"
 WORK = "taiwan_cain_2nd.user_items_work"
 SOOYA = "taiwan_cain.test_sooya"
 
@@ -47,8 +48,8 @@ EMOJI = "测试\U0001F600"            # 4 字节字符
 UI_IDS = (88001, 88002)             # 两张无主键表的测试行标识
 SOOYA_LEV = (7, 8)
 
-# 本轮动过的 6 张表：改前 / 改后 / 还原逐张留字节级指纹
-RT = [CHARAC_INFO, CHARAC_VIEW, INVENTORY, WORK, SOOYA, DELIVERY]
+# 本轮相关表（含可选表）：改前 / 改后 / 还原逐张留字节级指纹
+RT = [CHARAC_INFO, CHARAC_VIEW, INVENTORY, WORK, SOOYA, DELIVERY, APC]
 
 
 # ---------------------------------------------------------------- Win32 声明
@@ -399,9 +400,12 @@ def _drop_temp(ctx, no):
 
 
 def _fingerprint(ctx):
-    """六张表的字节级校验和 + 自增计数器：还原后要逐项一致。"""
+    """实际存在的相关表校验和 + 自增计数器；同时记录可选表缺失。"""
     fp = {}
     for t in RT:
+        if not _table_exists(ctx, t):
+            fp[t] = "absent"
+            continue
         ctx.cur.execute("CHECKSUM TABLE %s" % t)
         fp[t] = ctx.cur.fetchone()[1]
     # CHECKSUM 不含 AUTO_INCREMENT，单独记
@@ -409,28 +413,62 @@ def _fingerprint(ctx):
     return fp
 
 
-# 投递表：binary(16) 主键，克隆时整表跳过。造几行才看得出「没被复制」。
+def _table_exists(ctx, table):
+    schema, name = table.split(".")
+    return bool(ctx.q1("SELECT COUNT(*) FROM information_schema.tables "
+                       "WHERE TABLE_SCHEMA=%s AND TABLE_NAME=%s", (schema, name)))
+
+
+def _opaque_table(ctx):
+    # 原版数据库可不含额外投递表；原生 APC 表同样有不能派生的主键。
+    for table in (DELIVERY, APC):
+        if _table_exists(ctx, table):
+            return table
+    raise ValueError("克隆键策略验收需要实际存在的不透明主键表")
+
+
+# 用真实表的非派生主键样本验证整表跳过，不为旧夹具创建业务表。
 def _delivery_total(ctx):
-    return ctx.q1("SELECT COUNT(*) FROM %s" % DELIVERY)
+    return ctx.q1("SELECT COUNT(*) FROM %s" % _opaque_table(ctx))
 
 
 def _delivery_rows(ctx, cno):
-    return ctx.q1("SELECT COUNT(*) FROM %s WHERE charac_no=%%s" % DELIVERY, (cno,))
+    return ctx.q1("SELECT COUNT(*) FROM %s WHERE charac_no=%%s" % _opaque_table(ctx), (cno,))
 
 
 def _delivery_ids():
-    return [hashlib.md5(("dnf-dm-c-char-regress-%d" % i).encode()).hexdigest() for i in (1, 2, 3)]
+    return [uuid.uuid4().hex for _ in range(3)]
 
 
-def _delivery_clean(ctx, ids):
+def _delivery_clean(ctx, ids, cno):
     if not ids:
         return
-    marks = ",".join(["UNHEX(%s)"] * len(ids))
-    ctx.cur.execute("DELETE FROM %s WHERE delivery_id IN (%s)" % (DELIVERY, marks), tuple(ids))
+    table = _opaque_table(ctx)
+    if table == DELIVERY:
+        marks = ",".join(["UNHEX(%s)"] * len(ids))
+        ctx.cur.execute("DELETE FROM %s WHERE delivery_id IN (%s) AND charac_no=%%s" % (table, marks),
+                        tuple(ids) + (cno,))
+    else:
+        ctx.cur.execute("DELETE FROM %s WHERE reg_date='2030-01-01' AND seq IN %%s AND charac_no=%%s" % table,
+                        (tuple(int(value[:7], 16) for value in ids), cno))
 
 
 def _delivery_seed(ctx, cno, ids):
-    _delivery_clean(ctx, ids)
+    table = _opaque_table(ctx)
+    if table == APC:
+        keys = tuple(int(value[:7], 16) for value in ids)
+        if len(set(keys)) != len(keys) or ctx.q1(
+                "SELECT COUNT(*) FROM %s WHERE reg_date='2030-01-01' AND seq IN %%s" % table, (keys,)):
+            ids.clear()                 # 未写入，不得在 finally 清掉原来占用的行
+            raise ValueError("不透明主键夹具编号已占用")
+        for key in keys:
+            ctx.cur.execute("INSERT INTO %s (reg_date,charac_no,seq) VALUES ('2030-01-01',%%s,%%s)" % table,
+                            (cno, key))
+        return
+    marks = ",".join(["UNHEX(%s)"] * len(ids))
+    if ctx.q1("SELECT COUNT(*) FROM %s WHERE delivery_id IN (%s)" % (table, marks), tuple(ids)):
+        ids.clear()
+        raise ValueError("投递表夹具编号已占用")
     for i, h in enumerate(ids, 1):
         ctx.cur.execute("INSERT INTO %s (delivery_id,charac_no,request_hash,result_blob,applied_at) "
                         "VALUES (UNHEX(%%s),%%s,UNHEX(SHA2(%%s,256)),%%s,'2030-01-01 00:00:00')"
@@ -1079,10 +1117,10 @@ def clone_char(ctx):
     live_before = _live_chars(ctx, mid)
     max_before = ctx.q1("SELECT IFNULL(MAX(charac_no),0) FROM taiwan_cain.charac_info") or 0
     src_lev = _lev(ctx, cno)
-    if not ctx.q1("SELECT COUNT(*) FROM information_schema.tables WHERE TABLE_SCHEMA='taiwan_cain_2nd' AND TABLE_NAME='cera_shop_delivery_applied'"):
-        ctx.skip("此旧克隆夹具需要可选投递表 cera_shop_delivery_applied")
-        return
+    opaque = _opaque_table(ctx)
+    print("INFO 不透明主键实测表：%s" % opaque)
     dlv_before = _delivery_total(ctx)
+    src_opaque_before = _delivery_rows(ctx, cno)
     ids = _delivery_ids()
     new_no = None
     target = _free_name(ctx, "克隆三号")
@@ -1092,8 +1130,8 @@ def clone_char(ctx):
     try:
         core.seed_test_char_slot(ctx.cur, mid, cno)
         _delivery_seed(ctx, cno, ids)
-        ctx.check("占位投递记录已建（整表跳过的判据要有行）",
-                  _delivery_rows(ctx, cno), len(ids))
+        ctx.check("不透明主键样本已建（整表跳过的判据要有行）",
+                  _delivery_rows(ctx, cno), src_opaque_before + len(ids))
         if not ctx.ok("选中第一个角色", _select_char(ctx, orig[0])):
             return
         if not _gm_page(ctx):
@@ -1148,8 +1186,8 @@ def clone_char(ctx):
                   ctx.q1("SELECT COUNT(*) FROM taiwan_cain.charac_view WHERE m_id=%s", (mid,)), 1)
 
         # 不透明主键的表整表跳过：行照搬过去必然撞主键
-        ctx.check("投递表：新角色 0 行（整表跳过）", _delivery_rows(ctx, new_no), 0)
-        ctx.check("投递表全表行数没变（没被删、没被改）", _delivery_total(ctx),
+        ctx.check("不透明主键表：新角色 0 行（整表跳过）", _delivery_rows(ctx, new_no), 0)
+        ctx.check("不透明主键表全表行数没变（没被删、没被改）", _delivery_total(ctx),
                   dlv_before + len(ids))
         ctx.ok("投递表的行仍全挂在源角色上", _delivery_rows(ctx, cno) >= len(ids),
                "%s 行" % (_delivery_rows(ctx, cno),))
@@ -1159,8 +1197,8 @@ def clone_char(ctx):
         ctx.ok("日志有「跳过 N 张非派生主键表」的汇总行",
                any("张非派生主键表" in l for l in lines),
                next((l for l in lines if "张非派生主键表" in l), "(没有)"))
-        dl = [l for l in lines if "cera_shop_delivery_applied" in l]
-        ctx.ok("日志点名跳过了 cera_shop_delivery_applied",
+        dl = [l for l in lines if opaque in l]
+        ctx.ok("日志点名跳过了 %s" % opaque,
                any("跳过" in l for l in dl), dl[0] if dl else "(没有)")
         ctx.ok("日志里有逐表的「复制 N 行」明细（不是只报一次结果）",
                text.count("复制") >= 10, "含「复制」的行 %d 条" % text.count("复制"))
@@ -1171,7 +1209,7 @@ def clone_char(ctx):
         errs = _drop_char(ctx, new_no, tabs) if new_no else []
         for no in orphans:
             errs += _drop_char(ctx, no, tabs)
-        _delivery_clean(ctx, ids)
+        _delivery_clean(ctx, ids, cno)
         _restore_ai(ctx, ai_before)
         got = _rename_via_gui(ctx, cno, orig[0], 10.0)
         ctx.cur.execute("UPDATE taiwan_cain.charac_info SET charac_name=UNHEX(%s) WHERE charac_no=%s", (orig[1], cno))
@@ -1194,36 +1232,35 @@ def _work_rows(ctx, cno):
 
 
 def _sooya_rows(ctx, cno):
+    if not _table_exists(ctx, SOOYA):
+        return []
     return ctx.q("SELECT m_id,charac_no,lev FROM %s WHERE charac_no=%%s ORDER BY lev" % SOOYA,
                  (cno,))
 
 
 def _seed_nopk(ctx, cno, mid):
-    """插 4 行测试数据（两张无主键表各 2 行，全挂当前角色）。"""
-    ctx.cur.execute("DELETE FROM %s WHERE charac_no=%%s AND ui_id IN %%s" % WORK,
-                    (cno, UI_IDS))
+    """每张实际存在的无主键表插 2 行，全挂当前角色。"""
     for i, uid in enumerate(UI_IDS):
         ctx.cur.execute(
             "INSERT INTO %s (ui_id,charac_no,slot,it_id,expire_date,obtain_from,reg_date,"
             "ipg_agency_no,ability_no,stat,clear_avatar_id,jewel_socket,item_lock_key) "
             "VALUES (%%s,%%s,%%s,%%s,'2030-01-01 00:00:00',0,NOW(),'CHARREGRESS',0,0,0,'',0)"
             % WORK, (uid, cno, i + 1, 1001 + i))
-    ctx.cur.execute("DELETE FROM %s WHERE charac_no=%%s AND lev IN %%s" % SOOYA,
-                    (cno, SOOYA_LEV))
-    for lev in SOOYA_LEV:
-        ctx.cur.execute("INSERT INTO %s (m_id,charac_no,lev) VALUES (%%s,%%s,%%s)" % SOOYA,
-                        (mid, cno, lev))
+    if _table_exists(ctx, SOOYA):
+        for lev in SOOYA_LEV:
+            ctx.cur.execute("INSERT INTO %s (m_id,charac_no,lev) VALUES (%%s,%%s,%%s)" % SOOYA,
+                            (mid, cno, lev))
     return (ctx.q1("SELECT COUNT(*) FROM %s WHERE charac_no=%%s AND ui_id IN %%s"
                    % WORK, (cno, UI_IDS)),
-            ctx.q1("SELECT COUNT(*) FROM %s WHERE charac_no=%%s AND lev IN %%s"
-                   % SOOYA, (cno, SOOYA_LEV)))
+            len([row for row in _sooya_rows(ctx, cno) if row[2] in SOOYA_LEV]))
 
 
 def _unseed_nopk(ctx, cno):
     ctx.cur.execute("DELETE FROM %s WHERE charac_no=%%s AND ui_id IN %%s" % WORK,
                     (cno, UI_IDS))
-    ctx.cur.execute("DELETE FROM %s WHERE charac_no=%%s AND lev IN %%s" % SOOYA,
-                    (cno, SOOYA_LEV))
+    if _table_exists(ctx, SOOYA):
+        ctx.cur.execute("DELETE FROM %s WHERE charac_no=%%s AND lev IN %%s" % SOOYA,
+                        (cno, SOOYA_LEV))
 
 
 @core.case("char.clone_nopk", needs=("gui", "db"), group="always",
@@ -1234,6 +1271,8 @@ def clone_nopk(ctx):
     if not ctx.ok("库里有角色", cno is not None):
         return
     mid = _mid(ctx, cno)
+    if not _offline(ctx, mid):
+        return
     view = _view_row(ctx, mid)
     if view is None:
         ctx.skip("前置不满足：charac_view 里没有该账号的行，槽位同步无从观察")
@@ -1245,20 +1284,26 @@ def clone_nopk(ctx):
     cnt_before = _counts(ctx, tabs)
     fp_before = _fingerprint(ctx)
     max_before = ctx.q1("SELECT IFNULL(MAX(charac_no),0) FROM taiwan_cain.charac_info") or 0
-    if not ctx.q1("SELECT COUNT(*) FROM information_schema.tables WHERE TABLE_SCHEMA='taiwan_cain_2nd' AND TABLE_NAME='cera_shop_delivery_applied'"):
-        ctx.skip("此旧克隆夹具需要可选投递表 cera_shop_delivery_applied")
-        return
+    opaque = _opaque_table(ctx)
+    have_sooya = _table_exists(ctx, SOOYA)
+    print("INFO 不透明主键实测表：%s；可选 test_sooya 存在：%s" % (opaque, have_sooya))
     dlv_before = _delivery_total(ctx)
     ai_before = _auto_inc(ctx)
     src_work0 = _work_rows(ctx, cno)
     src_sooya0 = _sooya_rows(ctx, cno)
     new_no = None
     seeded = False
+    ids = _delivery_ids()
+    if ctx.q1("SELECT COUNT(*) FROM %s WHERE charac_no=%%s AND ui_id IN %%s" % WORK, (cno, UI_IDS)) or any(
+            row[2] in SOOYA_LEV for row in src_sooya0):
+        ctx.skip("测试行标识已占用，保留已有数据")
+        return
     try:
         core.seed_test_char_slot(ctx.cur, mid, cno)
         seeded = True                    # 下面无论插成几行，收尾都要按测试标识清一遍
-        ctx.check("测试数据已插：user_items_work / test_sooya 各 2 行",
-                  _seed_nopk(ctx, cno, mid), (2, 2))
+        ctx.check("实际无主键表样本已插入（可选表不存在时不造表）",
+                  _seed_nopk(ctx, cno, mid), (2, 2 if have_sooya else 0))
+        _delivery_seed(ctx, cno, ids)
         ws = _work_rows(ctx, cno)
         ss = _sooya_rows(ctx, cno)
         if not ctx.ok("选中第一个角色", _select_char(ctx, name_before[0])):
@@ -1286,11 +1331,12 @@ def clone_nopk(ctx):
                   sorted((r[0], r[2], r[3]) for r in ws))
 
         # 换号复制：test_sooya
-        sn = _sooya_rows(ctx, new_no)
-        ctx.check("test_sooya：新角色行数与源一致（换号复制，不是整表跳过）", len(sn), len(ss))
-        ctx.check("test_sooya：charac_no 换新号、m_id 沿用、lev 一致",
-                  sorted((r[1], r[0], r[2]) for r in sn),
-                  sorted((new_no, r[0], r[2]) for r in ss))
+        if have_sooya:
+            sn = _sooya_rows(ctx, new_no)
+            ctx.check("test_sooya：新角色行数与源一致（换号复制，不是整表跳过）", len(sn), len(ss))
+            ctx.check("test_sooya：charac_no 换新号、m_id 沿用、lev 一致",
+                      sorted((r[1], r[0], r[2]) for r in sn),
+                      sorted((new_no, r[0], r[2]) for r in ss))
 
         # 源数据没被动过（克隆不是搬家）
         ctx.check("源角色的两张表行数与插数据后一致",
@@ -1316,27 +1362,29 @@ def clone_nopk(ctx):
         ctx.ok("user_items_work 是「%s」而不是跳过" % want_w,
                bool(lw) and want_w in lw[0] and "跳过" not in lw[0],
                lw[0] if lw else "(没有)")
-        ctx.ok("test_sooya 是「%s」而不是跳过" % want_s,
-               bool(ls) and want_s in ls[0] and "跳过" not in ls[0],
-               ls[0] if ls else "(没有)")
-        ctx.ok("两张表的理由是「无主键（按 charac_no 归属）」",
+        if have_sooya:
+            ctx.ok("test_sooya 是「%s」而不是跳过" % want_s,
+                   bool(ls) and want_s in ls[0] and "跳过" not in ls[0],
+                   ls[0] if ls else "(没有)")
+        ctx.ok("实际无主键表的理由是「无主键（按 charac_no 归属）」",
                bool(lw) and "无主键（按 charac_no 归属）" in lw[0] and
-               bool(ls) and "无主键（按 charac_no 归属）" in ls[0],
+               (not have_sooya or (bool(ls) and "无主键（按 charac_no 归属）" in ls[0])),
                (lw[0] if lw else "")[-40:])
 
         # 不透明主键仍然整表跳过
-        ld = [l for l in lines if "cera_shop_delivery_applied" in l]
-        ctx.ok("跳过的表里仍有 cera_shop_delivery_applied（不透明主键）",
+        ld = [l for l in lines if opaque in l]
+        ctx.ok("跳过的表里有 %s（不透明主键）" % opaque,
                any("跳过" in l for l in ld), ld[0] if ld else "(没有)")
-        ctx.check("投递表仍然整表跳过：新角色 0 行 / 全表行数不变",
+        ctx.check("不透明主键表仍然整表跳过：新角色 0 行 / 全表行数不变",
                   (_delivery_rows(ctx, new_no), _delivery_total(ctx)),
-                  (0, dlv_before))
+                  (0, dlv_before + len(ids)))
         ctx.ok("进程仍然活着", ctx.proc.poll() is None, "poll=%s" % (ctx.proc.poll(),))
     finally:
         orphans = [] if new_no else _new_chars_above(ctx, max_before)
         errs = _drop_char(ctx, new_no, tabs) if new_no else []
         for no in orphans:
             errs += _drop_char(ctx, no, tabs)
+        _delivery_clean(ctx, ids, cno)
         if seeded:
             _unseed_nopk(ctx, cno)
         _view_restore(ctx, mid, view)
@@ -1353,14 +1401,13 @@ def clone_nopk(ctx):
         ctx.check("测试数据已删净（按测试标识查）",
                   (ctx.q1("SELECT COUNT(*) FROM %s WHERE charac_no=%%s AND ui_id IN %%s"
                           % WORK, (cno, UI_IDS)),
-                   ctx.q1("SELECT COUNT(*) FROM %s WHERE charac_no=%%s AND lev IN %%s"
-                          % SOOYA, (cno, SOOYA_LEV))), (0, 0))
+                   len([row for row in _sooya_rows(ctx, cno) if row[2] in SOOYA_LEV])), (0, 0))
         ctx.check("user_items_work / test_sooya 行数回到跑前",
                   (_work_rows(ctx, cno), _sooya_rows(ctx, cno)),
                   (src_work0, src_sooya0))
         fp_end = _fingerprint(ctx)
         bad = {t: (fp_before[t], fp_end[t]) for t in fp_before if fp_before[t] != fp_end[t]}
-        ctx.ok("六张表 + 自增计数器：还原后字节级指纹与跑前一致", not bad, str(bad)[:300])
+        ctx.ok("相关表 + 自增计数器：还原后字节级指纹与跑前一致", not bad, str(bad)[:300])
 
 
 # ---------------------------------------------------------------- 改职业 / 改等级被拒
