@@ -751,7 +751,8 @@ def browse_add(ctx):
         ctx.check("新增项数 = 选中行数", add, n)
         ctx.check("三项之和 = 选中行数", add + upd + dup, n)
         ctx.ok("状态栏报出从浏览窗口加入的项数",
-               ("从浏览窗口加入 %d 项" % n) in _status(ctx), _status(ctx))
+               core.wait_until(lambda: ("从浏览窗口加入 %d 项" % n) in _status(ctx), 5.0, 0.05),
+               _status(ctx))  # app_status只更新模型，主窗口100ms定时器再显示。
     finally:
         ctx.ok("浏览窗关得掉", _close_dlg(ctx, d))
 

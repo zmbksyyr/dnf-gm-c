@@ -1227,16 +1227,17 @@ def gm_numkey(ctx):
             u.SendMessageW(e, WM_CHAR, ord(ch), 0)
             time.sleep(0.05)
         ctx.check("字母进不去、数字能进", core.txt(e), "5")
-        # 这一位仍在SQL unsigned列宽内，但会超出原游戏的signed存档范围。
-        core.set_text(e, "214748364")
-        time.sleep(0.2)
-        u.SendMessageW(e, WM_CHAR, ord("8"), 0)
-        time.sleep(0.3)
-        ctx.check("超原游戏上限敲不进去", core.txt(e), "214748364")
+        # 明确把插入点放在末尾：否则开头插入8会同时超过signed/unsigned，测不到两者差异。
         for label, cid in (("金币", G["MONEY"]), ("复活币", G["COIN"])):
             field = ctx.ctl(cid)
-            core.set_text(field, "4294967295")
-            ctx.check(label + "粘贴夹到原游戏上限", core.txt(field), "2147483647")
+            u.SetFocus(field)
+            ctx.check(label + "输入框获得焦点", u.GetFocus(), field)
+            core.set_text(field, "214748364")
+            u.SendMessageW(field, 0x00B1, -1, -1)  # EM_SETSEL：移到末尾，无选区。
+            u.SendMessageW(field, WM_CHAR, ord("8"), 0)
+            ctx.check(label + "超原游戏上限敲不进去", core.txt(field), "214748364")
+            u.SendMessageW(field, WM_CHAR, ord("7"), 0)
+            ctx.check(label + "上限最后一位能输入", core.txt(field), "2147483647")
             core.set_text(field, "0")  # 不让输入观察在关闭/失焦时提交真实写入。
     finally:
         for cid in (G["MONEY"], G["COIN"]):
