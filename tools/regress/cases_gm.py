@@ -1191,6 +1191,7 @@ def gm_numkey(ctx):
     if not cno:
         return
     snap = Snap(ctx)
+    attached_threads = []
     try:
         _take_soft(ctx, snap, "taiwan_cain_2nd.inventory", "charac_no", cno, ("money",))
         if not ctx.ok("选中第一个角色", _select_char(ctx, cno)):
@@ -1203,7 +1204,11 @@ def gm_numkey(ctx):
         k32.GetCurrentThreadId.restype = wt.DWORD
         pid = wt.DWORD()
         tid = u.GetWindowThreadProcessId(ctx.main, ctypes.byref(pid))
-        u.AttachThreadInput(k32.GetCurrentThreadId(), tid, True)
+        own_tid = k32.GetCurrentThreadId()
+        foreground_tid = u.GetWindowThreadProcessId(u.GetForegroundWindow(), ctypes.byref(pid))
+        for other_tid in dict.fromkeys((foreground_tid, tid)):
+            if other_tid and other_tid != own_tid and u.AttachThreadInput(own_tid, other_tid, True):
+                attached_threads.append((own_tid, other_tid))
         u.ShowWindow(ctx.main, 9)                     # SW_RESTORE
         u.SetForegroundWindow(ctx.main)
         time.sleep(0.5)
@@ -1246,6 +1251,8 @@ def gm_numkey(ctx):
             field = ctx.ctl(cid)
             if field:
                 core.set_text(field, "0")
+        for own_tid, other_tid in reversed(attached_threads):
+            u.AttachThreadInput(own_tid, other_tid, False)
         snap.restore()
 
 
