@@ -892,6 +892,94 @@ def gm_btn_cleanup(ctx):
 
 
 # ================================================================ 表单字段
+@core.case("gm.search.command_form", needs=("gui", "db"), group="always",
+           desc="中文搜索切角色后，0/空设值框不写库，非零只改选中角色并更新侧栏，原值恢复")
+def gm_search_command_form(ctx):
+    from .cases_char import _first_row_xy, _log_mark, _log_since
+
+    if not ctx.ok("连接并载入真实角色列表", _conn_ready(ctx)):
+        return
+    characters = ctx.q("SELECT charac_no,charac_name,lev FROM taiwan_cain.charac_info "
+                       "WHERE delete_flag=0 ORDER BY charac_no DESC LIMIT 2")
+    if not ctx.ok("有两个可区分的离线角色", len(characters) == 2 and
+                  characters[0][1] != characters[1][1]):
+        return
+    if not all(_offline(ctx, _mid(ctx, row[0])) for row in characters):
+        return
+    cno, stored_name, lev = characters[0]
+    name = core.game_text(stored_name)
+    snap = Snap(ctx)
+
+    def balances():
+        return ctx.q("SELECT charac_no,money,coin FROM taiwan_cain_2nd.inventory ORDER BY charac_no")
+
+    def choose(row):
+        cid, stored, level = row
+        display = core.game_text(stored)
+        core.set_text(u.GetDlgItem(ctx.main, 108), display)
+        core.press(u.GetDlgItem(ctx.main, 109), 0)
+        listing = u.GetDlgItem(ctx.main, IDC_CHLIST)
+        if not ctx.ok("搜索 %d 只有一行" % cid,
+                      core.wait_until(lambda: core.rows(listing) == 1, 15, .1)):
+            return False
+        ctx.page(PAGE_GM)
+
+        def ready():
+            if (core.txt(ctx.ctl(G['NAME']), 64) == display and
+                    u.IsWindowEnabled(ctx.ctl(G['MONEY']))):
+                return True
+            core.click_at(listing, *_first_row_xy(listing), .1)
+            return False
+
+        if not ctx.ok("搜索 %d 已载入并可写" % cid, core.wait_until(ready, 15, .2)):
+            return False
+        cards = _static_texts(ctx.main)
+        return ctx.ok("侧栏对应搜索角色和等级", display in cards and "Lv.%d" % level in cards,
+                      "cid=%d, name=%s, level=%d" % (cid, display, level))
+
+    try:
+        original = snap.take("taiwan_cain_2nd.inventory", "charac_no", cno, ("money",))
+        if not ctx.ok("原金币为可用 GUI 恢复的正数", original is not None and original[0] > 0):
+            return
+        before = balances()
+        # Select another target first: a stale form cannot satisfy the second selection.
+        if not choose(characters[1]) or not choose(characters[0]):
+            return
+        fields = ('LEV', 'MONEY', 'COIN', 'CERA', 'POINT', 'ACCM', 'WIN', 'PVP_POINT')
+        ctx.check("载入后数值框表示无待提交设定", [core.txt(ctx.ctl(G[key])) for key in fields], ['0'] * len(fields))
+        ctx.ok("侧栏显示实际金币", format(original[0], ',') in _static_texts(ctx.main))
+        mark = _log_mark()
+        for key in fields:
+            field = ctx.ctl(G[key])
+            core.set_text(field, '0')
+            _commit(field, 0)
+        core.set_text(ctx.ctl(G['MONEY']), '')
+        _commit(ctx.ctl(G['MONEY']), 0)
+        time.sleep(1)
+        ctx.check("0和空值失焦后全部角色金币/复活币不变", balances(), before)
+        ctx.ok("0和空值没有排入设置作业", '设置' not in _log_since(mark))
+        ctx.check("空值提交后输入框回0", _text(ctx.ctl(G['MONEY']), '0'), '0')
+
+        changed = original[0] + 17 if original[0] <= 2147483630 else original[0] - 17
+        expected = tuple((cid, changed if cid == cno else money, coin) for cid, money, coin in before)
+        core.set_text(ctx.ctl(G['MONEY']), str(changed))
+        _commit(ctx.ctl(G['MONEY']), 0)
+        ctx.check("非零设值只修改搜索选中的角色", _until(balances, expected), expected)
+        ctx.check("非零提交后输入框回0", _text(ctx.ctl(G['MONEY']), '0'), '0')
+        ctx.ok("侧栏显示修改后的金币", core.wait_until(
+            lambda: format(changed, ',') in _static_texts(ctx.main), 10, .1), str(changed))
+        ctx.check("设值后名称仍为同一角色", core.txt(ctx.ctl(G['NAME']), 64), name)
+
+        core.set_text(ctx.ctl(G['MONEY']), str(original[0]))
+        _commit(ctx.ctl(G['MONEY']), 0)
+        ctx.check("真实GUI恢复原金币，所有角色余额回原", _until(balances, before), before)
+        ctx.ok("恢复后侧栏与原金币一致", core.wait_until(
+            lambda: format(original[0], ',') in _static_texts(ctx.main), 10, .1))
+        ctx.check("恢复提交后输入框仍为0", _text(ctx.ctl(G['MONEY']), '0'), '0')
+    finally:
+        snap.restore()
+
+
 @core.case("gm.form.fields", needs=("gui", "db"), group="always",
            desc="GM 表单五个字段失焦即写：金币/复活币/点券/赠送点券/账号金币")
 def gm_form_fields(ctx):
