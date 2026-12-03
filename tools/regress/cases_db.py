@@ -9,8 +9,10 @@ import ctypes.wintypes as wt
 import glob
 import os
 import time
+import configparser
 
 from . import core
+from .connection_owner import client_ports, owned_queries
 
 u = core.u
 k32 = ctypes.windll.kernel32
@@ -1782,13 +1784,17 @@ def single_query_invariant(ctx):
     ctx.page(PAGE_GM)
     if not ctx.ok("角色可选中", _select_char(ctx)):
         return
-    ctx.cur.execute("SELECT CONNECTION_ID()")
-    my_ids = {int(ctx.cur.fetchone()[0])}
+    config = configparser.RawConfigParser()
+    config.read(os.path.join(core.BUILD, 'config', 'settings.ini'), encoding='utf-8-sig')
+    server_port = config.getint('db', 'port')
 
     def app_queries():
-        rows = ctx.q("SELECT ID, INFO FROM information_schema.PROCESSLIST "
-                     "WHERE COMMAND='Query' AND INFO IS NOT NULL AND USER='game'")
-        return [(i, (inf or "")[:60]) for i, inf in rows if int(i) not in my_ids]
+        ports = client_ports(ctx.proc.pid, server_port)
+        if not ports:
+            raise ValueError('The tested GM has no established database TCP connection')
+        rows = ctx.q("SELECT ID, HOST, INFO FROM information_schema.PROCESSLIST "
+                     "WHERE COMMAND='Query' AND INFO IS NOT NULL")
+        return owned_queries(rows, ports)
 
     lock = _TableLock(["taiwan_cain_2nd.inventory"])
     mark = _log_mark()
@@ -1802,6 +1808,8 @@ def single_query_invariant(ctx):
         blocked, st = _wait_blocked(ctx, "taiwan_cain_2nd.inventory")
         if not ctx.ok("扫描卡在库上", blocked, st):
             return
+        ctx.ok("锁等待查询属于被测GM进程", any('taiwan_cain_2nd.inventory' in query
+                                                   for _, query in app_queries()))
         # 扫描的进度窗先转后台，否则下面点不了任何控件
         core.progress_wait(ctx.proc.pid)
         core.progress_bg(ctx.proc.pid)
@@ -1821,7 +1829,7 @@ def single_query_invariant(ctx):
                 peak = len(qs)
                 seen = qs
             time.sleep(0.1)
-        ctx.ok("同时最多 1 条查询", peak <= 1, "峰值 %d：%s" % (peak, seen[:2]))
+        ctx.ok("实际观测到GM查询且同时最多 1 条", peak == 1, "峰值 %d：%s" % (peak, seen[:2]))
     finally:
         lock.unlock()
     ctx.ok("扫描结束后备份自动完成", _wait_status(ctx, "备份数据库 完成", 120.0), _status(ctx))
