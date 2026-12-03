@@ -19,6 +19,7 @@ import time
 
 from . import core
 from .core import k32, u
+from .grab_probe import builtin_hover_id
 
 # ---------------------------------------------------------------- 常量
 PAGE_QUERY, PAGE_GRANT = 1, 2
@@ -564,8 +565,7 @@ def _probe_slot():
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         path = os.path.join(core.BUILD, "config", "grab-probe.txt")
         with open(path, encoding="utf-8", errors="replace") as f:
-            m = re.search(r"命中: id=(\d+)", f.read())
-        return int(m.group(1)) if m else 0
+            return builtin_hover_id(f.read())
     except (OSError, subprocess.SubprocessError):
         return None
 
