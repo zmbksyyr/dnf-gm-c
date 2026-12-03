@@ -5,6 +5,7 @@ import struct
 import time
 
 from . import core
+from .cases_db import _view_snapshot, _view_restore
 
 
 def _cell(pid, control, row, column):
@@ -73,6 +74,10 @@ def pvf_ui(ctx):
 def name_write(ctx):
     cid = ctx.char_no()
     before = ctx.q1('SELECT HEX(charac_name) FROM taiwan_cain.charac_info WHERE charac_no=%s', (cid,))
+    mid = ctx.q1('SELECT m_id FROM taiwan_cain.charac_info WHERE charac_no=%s', (cid,))
+    view_before = _view_snapshot(ctx, mid)
+    if not ctx.ok('原选角槽位可完整备份', view_before is not None):
+        return
     name = '编码验证甲'
     try:
         if not ctx.ok('角色选中', _select_first(ctx)):
@@ -90,7 +95,9 @@ def name_write(ctx):
         ctx.shot('encoding-name')
     finally:
         ctx.cur.execute('UPDATE taiwan_cain.charac_info SET charac_name=UNHEX(%s) WHERE charac_no=%s', (before, cid))
+        _view_restore(ctx, mid, view_before)
         ctx.check('原名字字节完整恢复', ctx.q1('SELECT HEX(charac_name) FROM taiwan_cain.charac_info WHERE charac_no=%s', (cid,)), before)
+        ctx.check('原选角槽位字节完整恢复', _view_snapshot(ctx, mid), view_before)
 
 
 @core.case('encoding.mail_write', needs=('gui', 'db'), group='always',

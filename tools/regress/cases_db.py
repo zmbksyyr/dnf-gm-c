@@ -961,6 +961,10 @@ def charset_char(ctx):
     orig = _char_snapshot(ctx, cno)
     if not ctx.ok("读到角色快照", orig is not None, repr(orig)):
         return
+    mid = ctx.q1('SELECT m_id FROM taiwan_cain.charac_info WHERE charac_no=%s', (cno,))
+    view_before = _view_snapshot(ctx, mid)
+    if not ctx.ok('原选角槽位可完整备份', view_before is not None):
+        return
     target = CN_NAME if orig[0] != CN_NAME else CN_NAME + "改"
 
     try:
@@ -977,6 +981,8 @@ def charset_char(ctx):
     finally:
         got = _rename_char(ctx, cno, orig[0])
         ctx.cur.execute("UPDATE taiwan_cain.charac_info SET charac_name=UNHEX(%s) WHERE charac_no=%s", (orig[1], cno))
+        _view_restore(ctx, mid, view_before)
+        ctx.check('原选角槽位字节完整恢复', _view_snapshot(ctx, mid), view_before)
         row = _char_snapshot(ctx, cno)
         ctx.check("名字改回原值", row[0], orig[0])
         ctx.check("还原后字节与原值一致", row[1], orig[1])
