@@ -64,6 +64,7 @@ typedef struct {
 
     Db     db;
     int    db_ok;
+    int    db_stopping;
     Err    db_err;
 
     Vec    chars;          // Charac：左栏列表的数据源，轮询独占维护
@@ -197,6 +198,7 @@ Blob *app_page_blob(int page);
 void app_item_set(int page, int slot, const Item *it);
 // 这个容器的这一格能不能放该类型：背包按区段，穿戴/宠物各有允许类型
 int  app_item_slot_ok(int page, int slot, u8 type);
+int  app_item_compact(int page, Blob *blob);
 int  app_pending_page(int page);                 // 整页写回（清空整页等）；0 = 被拒
                                                  // （在线/未载入）：调用方要把快照重读回来
 int  app_page_busy(int page);                    // 该页有未完成/进行中的写入

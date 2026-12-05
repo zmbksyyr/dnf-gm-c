@@ -672,11 +672,14 @@ static int stop_db_jobs(void) {
 }
 
 void app_disconnect(void) {
+    if (g.db_stopping) return;
     // 作业没停就关连接，等于一边 free 收发包缓冲一边 recv。
     // 等不到就拒绝这次断开，连接与队列都保留，用户可再点一次。
     app_reconnect_cancel();             // 手动断开：别再自动连回来
+    g.db_stopping = 1;
     int stopped = stop_db_jobs();
     if (!stopped) {
+        g.db_stopping = 0;
         app_status("后台任务还在跑，稍后再断开（连接没有关）");
         app_log("断开取消：后台任务 30 秒内没有退出，连接与队列都保留");
         return;                        // 断开是可重试的：等作业跑完再点一次
@@ -701,6 +704,7 @@ void app_disconnect(void) {
     vec_clear(&g.cre_ids);          // 换库连就得换清单，留着旧的等于认错宠物
     db_free_data(&g.data);
     app_load_drop();                   // 载入到一半断开：暂存区与挂起的意图一起作废
+    g.db_stopping = 0;
     app_status("已断开数据库");
 }
 
@@ -1086,6 +1090,29 @@ int app_item_slot_ok(int page, int slot, u8 type) {
     if (page == 2)
         return type == IT_CREATURE || type == IT_CREATURE_EQUIP || type == IT_CREATURE_STACK;
     return 1;
+}
+
+int app_item_compact(int page, Blob *blob) {
+    int moved = 0;
+    for (int slot = page == 0 ? INV_EQUIP_LO : 0; slot < blob->n; slot++) {
+        Item *item = &blob->items[slot];
+        if (item_empty(item) || !app_item_slot_ok(page, slot, item_type(item))) continue;
+        int first = 0;
+        if (page == 0) {
+            int end;
+            const char *name;
+            inv_zone(item_type(item), &first, &end, &name);
+            if (first < INV_EQUIP_LO) continue;
+        }
+        for (int target = first; target < slot; target++) {
+            if (!item_empty(&blob->items[target])) continue;
+            blob->items[target] = *item;
+            memset(item->raw, 0, ITEM_SIZE);
+            moved++;
+            break;
+        }
+    }
+    return moved;
 }
 
 static int w_grant(void *ctx, Err err) {

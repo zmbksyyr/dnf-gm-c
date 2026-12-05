@@ -512,18 +512,14 @@ static void item_tidy(void) {
     Blob *b = app_page_blob(sub);
     if (!b || !b->ok) return;
     if (!item_writable()) return;
-    int used = 0;
-    for (int i = 0; i < b->n; i++) if (!item_empty(&b->items[i])) used++;
-    if (!app_confirm(fmt_new("把「%s」的 %d 件物品前移、空槽挤到后面？\n\n立即写库。",
-                             kSubName[sub], used)))
+    if (!app_confirm(fmt_new("按原顺序整理「%s」中的物品？背包按分区整理，保留快捷栏。\n\n立即写库。",
+                             kSubName[sub])))
         return;
-    int n = 0;
-    for (int i = 0; i < b->n; i++) {
-        if (item_empty(&b->items[i])) continue;
-        if (i != n) b->items[n] = b->items[i];
-        n++;
+    int n = app_item_compact(sub, b);
+    if (!n) {
+        app_status("「%s」没有可前移的物品", kSubName[sub]);
+        return;
     }
-    for (int i = n; i < b->n; i++) memset(b->items[i].raw, 0, ITEM_SIZE);
     if (!app_pending_page(sub)) { app_reload(); return; }
     app_status("已整理「%s」：%d 件物品前移", kSubName[sub], n);
     item_reload(NULL);
@@ -624,7 +620,7 @@ static void item_build(HWND parent) {
     ui_button(parent, "整理背包", I_TIDY);
     ui_button(parent, "清除错误物品", I_BAD);
     ui_tip(parent, GetDlgItem(parent, I_TIDY),
-           "把当前子页的空槽挤到后面、物品按原顺序前移（立即写库，可用撤销恢复）");
+           "按原顺序前移物品。背包按分区整理，保留快捷栏（立即写库）");
     ui_tip(parent, GetDlgItem(parent, I_BAD),
            "把当前角色各容器里类型/编号/数量非法或 PVF 认不出的物品写成空槽（确定后立即写库）");
 }

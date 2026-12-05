@@ -84,7 +84,7 @@ int job_poll(Job *j, Err err) {
 // 共用同一条 MySQL 连接的作业：协议是严格串行的，任一在跑，别的必须等。
 // 只互斥 app_act 是不够的——轮询/载入撞上写库会在同一连接上交错收发，包就串了
 int app_db_busy(void) {
-    return job_running(&g.job_conn) || job_running(&g.job_load) ||
+    return g.db_stopping || job_running(&g.job_conn) || job_running(&g.job_load) ||
            job_running(&g.job_act) || job_running(&g.job_poll) ||
            job_running(&g.job_bubble);
 }

@@ -48,6 +48,7 @@ static int act_start(const char *what, ActFn fn, void *ctx, int ctxsz) {
 }
 
 int app_act_n(const char *what, ActFn fn, void *ctx, int ctxsz) {
+    if (g.db_stopping) return 0;
     // 取消标志在「用户提交新任务」这一刻清，而不是等动作真正开始时清：
     // 排在队列里的任务若被按了取消，轮到它跑时应当在第一个边界就停。
     db_cancel_clear();

@@ -266,13 +266,13 @@ def _lock(tables):
             pass
 
 
-def _blocked(ctx, table, timeout=15.0):
+def _blocked(ctx, table, timeout=15.0, prefix=""):
     """等到有查询卡在这张表的元数据锁上：此时程序的连接确实被占住了。"""
     t0 = time.time()
     while time.time() - t0 < timeout:
         for _, st, info in ctx.q("SELECT ID,STATE,IFNULL(INFO,'') FROM information_schema.PROCESSLIST "
                                  "WHERE COMMAND='Query'"):
-            if table in info and "metadata lock" in st:
+            if table in info and "metadata lock" in st and info.startswith(prefix):
                 return True, st
         time.sleep(0.2)
     return False, ""
@@ -1369,10 +1369,12 @@ def gm_sticky_queue(ctx):
         v1 = 22222 if m0 != 22222 else 33333
         v2 = 33333 if v1 != 33333 else 44444
 
+        poll = "SELECT c.charac_no,c.charac_name,c.job,c.grow_type,c.lev,c.m_id,a.accountname,"
         # 对照：忙的时候改，放锁后必须补写（证明编辑确实排进了写队列）
         with _lock(["taiwan_cain.charac_info"]):
-            busy, st = _blocked(ctx, "taiwan_cain.charac_info")
-            ctx.ok("连接被占住（轮询卡在表锁上）", busy, st)
+            busy, st = _blocked(ctx, "taiwan_cain.charac_info", prefix=poll)
+            if not ctx.ok("连接被占住（轮询卡在表锁上）", busy, st):
+                return
             core.set_text(ctx.ctl(G["MONEY"]), str(v1))
             _commit(ctx.ctl(G["MONEY"]), 1.5)
             ctx.check("忙的时候改值不立刻落库（只排队）", _money(ctx, cno), m0)
@@ -1380,13 +1382,21 @@ def gm_sticky_queue(ctx):
 
         # 判定：忙的时候改，然后断开
         with _lock(["taiwan_cain.charac_info"]):
-            busy, st = _blocked(ctx, "taiwan_cain.charac_info")
-            ctx.ok("连接再次被占住", busy, st)
+            busy, st = _blocked(ctx, "taiwan_cain.charac_info", prefix=poll)
+            if not ctx.ok("连接再次被占住", busy, st):
+                return
             core.set_text(ctx.ctl(G["MONEY"]), str(v2))
-            _commit(ctx.ctl(G["MONEY"]), 1.0)
+            _commit(ctx.ctl(G["MONEY"]), 0)
             ctx.check("第二个改值也只是排队", _money(ctx, cno), v1)
-            u.PostMessageW(u.GetDlgItem(ctx.main, IDC_DISC), BM_CLICK, 0, 0)
-            time.sleep(0.6)               # 让 UI 线程进到作业停止那一拍
+            waiting, _ = _blocked(ctx, "taiwan_cain.charac_info", timeout=0.5, prefix=poll)
+            if not ctx.ok("放锁前轮询仍持有 GM 连接", waiting):
+                return
+            disc = u.GetDlgItem(ctx.main, IDC_DISC)
+            # 对主窗投递与按钮相同的通知，避免 BM_CLICK 依赖窗口激活。
+            u.PostMessageW(ctx.main, 0x0111, IDC_DISC, disc)
+            if not ctx.ok("放锁前断开已进入停机等待", core.wait_until(
+                    lambda: not u.IsWindowEnabled(ctx.main), 5.0, 0.05)):
+                return
         off, s = _wait_status(ctx, "已断开数据库", 30.0)
         ctx.ok("断开完成", off, s)
         time.sleep(1.5)                   # 留几拍：队列若没丢，会在这几拍里发给死连接

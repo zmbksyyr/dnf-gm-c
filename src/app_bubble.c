@@ -210,7 +210,9 @@ void app_bubble_tick(void) {
 
 // ---------------- 导出 ----------------
 static int bubble_export_file(const char *path, FILE *fout) {
-    FILE *fin = fopen(path, "rb");
+    WCHAR wide_path[MAX_PATH];
+    utf16(path, wide_path, MAX_PATH);
+    FILE *fin = _wfopen(wide_path, L"rb");
     if (!fin) return 0;
     char line[2048];
     int n = 0;
@@ -233,7 +235,9 @@ void app_bubble_export(void) {
     app_log_path(logp, sizeof(logp));
     art_dir("export", dir, sizeof(dir));
     path_join(outp, sizeof(outp), dir, "泡点记录.txt");
-    FILE *fout = fopen(outp, "wb");
+    WCHAR wide_out[MAX_PATH];
+    utf16(outp, wide_out, MAX_PATH);
+    FILE *fout = _wfopen(wide_out, L"wb");
     if (!fout) { app_info("导出失败：无法写入 泡点记录.txt"); return; }
 
     // 日志按天轮转：跨天的活动记录在昨天或更早的文件里，不能只读今天那份
