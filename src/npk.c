@@ -180,8 +180,8 @@ void npk_cache_clear(void) {
 static HBITMAP cache_get(const char *key, int frame, int *w, int *h) {
     for (int i = 0; i < g_ic_n; i++) {
         if (g_ic[i].frame == frame && str_ieq(g_ic[i].key, key)) {
-            *w = g_ic[i].w;
-            *h = g_ic[i].h;
+            if (w) *w = g_ic[i].w;
+            if (h) *h = g_ic[i].h;
             return g_ic[i].bmp;
         }
     }

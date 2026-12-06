@@ -320,6 +320,11 @@ static HANDLE open_w(const char *path, DWORD access, DWORD share, DWORD disp) {
     return CreateFileW(w, access, share, NULL, disp, FILE_ATTRIBUTE_NORMAL, NULL);
 }
 
+static DWORD file_chunk(size_t remaining) {
+    const DWORD limit = 1u << 24;
+    return remaining > limit ? limit : (DWORD)remaining;
+}
+
 int file_read(const char *path, Buf *out) {
     buf_clear(out);
     HANDLE h = open_w(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
@@ -331,8 +336,7 @@ int file_read(const char *path, Buf *out) {
     size_t total = 0;
     while (total < (size_t)sz.QuadPart) {
         DWORD got = 0;
-        DWORD want = (DWORD)((size_t)sz.QuadPart - total);
-        if (want > (1u << 24)) want = 1u << 24;
+        DWORD want = file_chunk((size_t)sz.QuadPart - total);
         if (!ReadFile(h, out->p + total, want, &got, NULL) || !got) break;
         total += got;
     }
@@ -349,8 +353,7 @@ int file_write(const char *path, const void *d, size_t n) {
     size_t done = 0;
     while (done < n) {
         DWORD put = 0;
-        DWORD want = (DWORD)(n - done);
-        if (want > (1u << 24)) want = 1u << 24;
+        DWORD want = file_chunk(n - done);
         if (!WriteFile(h, p + done, want, &put, NULL) || !put) { ok = 0; break; }
         done += put;
     }
@@ -369,8 +372,7 @@ int file_append(const char *path, const char *text, size_t n) {
     int ok = 1;
     while (done < n) {
         DWORD put = 0;
-        DWORD want = (DWORD)(n - done);
-        if (want > (1u << 24)) want = 1u << 24;
+        DWORD want = file_chunk(n - done);
         if (!WriteFile(h, p + done, want, &put, NULL) || !put) { ok = 0; break; }
         done += put;
     }
