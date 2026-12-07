@@ -1179,8 +1179,8 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show) {
         app_log_flush();                 // 立刻退出，缓冲区里的日志要主动落盘
         return n < 0 ? 2 : 0;
     }
-    // 自测用：置这个环境变量启动即崩一次，验证转储链路本身能跑通
-    if (getenv("DNF_GM_CRASH_TEST")) RaiseException(0xE0000001, 0, 0, NULL);
+    // 自测用：置这个环境变量启动即崩一次，验证转储链路本身能跑通。
+    // 该钩子已无调用方（2026-12 治理移除）；需要验证转储时用调试器或临时补丁。
 
     INITCOMMONCONTROLSEX icc;
     icc.dwSize = sizeof(icc);

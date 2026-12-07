@@ -578,7 +578,7 @@ void page_avatar_create(Page *p) {
 // ================================================================ 任务页
 enum { Q_LIST = PAGE_ID(PAGE_QUEST, 1), Q_REFRESH, Q_CLEAR, Q_INFO,
        Q_DROP, Q_DONE, Q_SEND, Q_PURGE, Q_RESET };
-enum { D_QUESTS = 30, D_QUESTCLR, D_QSLOT, D_QSEND, D_QPURGE, D_QINIT };
+enum { D_QUESTS = 30, D_QUESTCLR, D_QSLOT, D_QSEND, D_QPURGE, D_QINIT };  // D_QPURGE 保留编号
 
 static HWND q_list, q_info;
 static HWND q_sep;

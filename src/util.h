@@ -66,12 +66,6 @@ typedef struct {
     int n, cap, esz;
 } Vec;
 
-#define VEC(T)            \
-    struct {              \
-        T *p;             \
-        int n, cap;       \
-    }
-
 void vec_init(Vec *v, int esz);
 void vec_free(Vec *v);
 void vec_clear(Vec *v);
@@ -152,10 +146,8 @@ char *str_dup(const char *s);
 void *xalloc(size_t n);                                  // 失败即 ExitProcess
 void *xrealloc(void *p, size_t n);
 
-#define RDH(p, off) rd32((const u8 *)(p) + (off))
 #define COUNT_OF(a) ((int)(sizeof(a) / sizeof((a)[0])))
 
 static inline const char *str_c(const Str *s) { return s->p ? s->p : ""; }
-#define VEC_N(v) ((v)->n)
 #define VEC_ADD(v, T) ((T *)vec_add(v))
 #define VEC_AT(v, T, i) ((T *)vec_at((v), (i)))

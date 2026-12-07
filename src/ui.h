@@ -9,7 +9,7 @@
 enum {
     IDC_HOST = 100, IDC_PORT, IDC_USER, IDC_PWD, IDC_CONN, IDC_DISC,
     IDC_PVFB, IDC_PVFS,
-    IDC_KW, IDC_KWGO, IDC_KWCLR, IDC_SAVE, IDC_DISCARD,
+    IDC_KW, IDC_KWGO, IDC_KWCLR, IDC_SAVE, IDC_DISCARD,   // SAVE/DISCARD 已无按钮，保留编号
     IDC_CHLIST, IDC_ONLINE,
     IDC_GRP_CHARS, IDC_GRP_CARD,
     IDC_IMGB, IDC_IMGS,          // 贴图包目录（后加，放尾部）
@@ -159,6 +159,7 @@ void ui_dlg_end(int ok);
 // ---- 按类浏览 PVF 物品 ----
 // 材料 / 消耗品 / 装备 / 宠物 / 时装 都是成千上万条，所以单开一个窗口、用虚拟列表，
 // 挑好（双击一行或多选）直接灌进发放队列。cat 取 BR_*。
+// BR_NONE 是 0 号哨兵；删除它会顶走 BR_MAT 起的既有编号，保留。
 enum { BR_NONE = 0, BR_MAT, BR_STACK, BR_EQUIP, BR_PET, BR_AVATAR };
 void ui_browse_open(HWND owner, int cat);
 

@@ -12,7 +12,8 @@ enum {
     BUB_BOX = PAGE_ID(PAGE_BUBBLE, 1), BUB_BOX_RW, BUB_BOX_PLAN,
     BUB_ON, BUB_SEC, BUB_TARGET, BUB_TNO, BUB_HOURS,
     BUB_COIN, BUB_DP, BUB_DC, BUB_ITEM, BUB_NUM,
-    BUB_APPLY, BUB_EXP, BUB_INFO, BUB_TIP, BUB_PLAN,
+    BUB_APPLY, BUB_EXP, BUB_INFO, BUB_TIP,   // BUB_TIP 已无控件，保留编号不删
+    BUB_PLAN,
 };
 // 说明块从 6 行压成 1 行，那段独立号段（BUB_NOTE1..6）已经不需要了。
 // 留个教训：别把「行数」写成 enum 尾项 —— 它的值是控件 ID（1900+），
