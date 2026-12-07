@@ -1093,6 +1093,8 @@ int app_item_slot_ok(int page, int slot, u8 type) {
 }
 
 int app_item_compact(int page, Blob *blob) {
+    // Worn items occupy fixed avatar, armor and weapon slots.
+    if (page == 1) return 0;
     int moved = 0;
     for (int slot = page == 0 ? INV_EQUIP_LO : 0; slot < blob->n; slot++) {
         Item *item = &blob->items[slot];

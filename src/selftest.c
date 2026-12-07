@@ -288,6 +288,43 @@ static u32 usable_period_fixture(u32 period, int tagged) {
     return pvf_item_usable_period(&p, 2500005);
 }
 
+static void test_item_tidy(void) {
+    Blob worn = {0};
+    worn.n = 36;
+    worn.items = (Item *)xalloc(sizeof(Item) * 36);
+    memset(worn.items, 0, sizeof(Item) * 36);
+    item_set_type(&worn.items[11], IT_EQUIP);
+    item_set_id(&worn.items[11], 10000);
+    item_set_enhance(&worn.items[11], 12);
+    item_set_type(&worn.items[16], IT_EQUIP);
+    item_set_id(&worn.items[16], 20000);
+    Item before[36];
+    memcpy(before, worn.items, sizeof(before));
+    ok("整理不移动穿戴的固定槽位", app_item_compact(1, &worn) == 0 &&
+       !memcmp(before, worn.items, sizeof(before)));
+    blob_free(&worn);
+
+    Blob bag = {0};
+    bag.n = 249;
+    bag.items = (Item *)xalloc(sizeof(Item) * 249);
+    memset(bag.items, 0, sizeof(Item) * 249);
+    item_set_type(&bag.items[3], IT_STACK);
+    item_set_id(&bag.items[3], 1);
+    item_set_type(&bag.items[12], IT_EQUIP);
+    item_set_id(&bag.items[12], 10000);
+    item_set_enhance(&bag.items[12], 12);
+    item_set_type(&bag.items[60], IT_STACK);
+    item_set_id(&bag.items[60], 2);
+    item_set_type(&bag.items[61], IT_STACK);
+    item_set_id(&bag.items[61], 3);
+    ok("背包整理保留快捷栏、分区及顺序", app_item_compact(0, &bag) == 3 &&
+       item_id(&bag.items[3]) == 1 && item_id(&bag.items[9]) == 10000 &&
+       item_enhance(&bag.items[9]) == 12 && item_id(&bag.items[57]) == 2 &&
+       item_id(&bag.items[58]) == 3 && item_empty(&bag.items[12]) &&
+       item_empty(&bag.items[60]) && item_empty(&bag.items[61]));
+    blob_free(&bag);
+}
+
 static void test_item_period(void) {
     ok("徽章期限读取原 PVF usable period", usable_period_fixture(3, 1) == 3);
     ok("永久物品不把堆叠上限当期限", usable_period_fixture(3, 0) == 0);
@@ -309,6 +346,7 @@ int selftest_run(void) {
     test_hash();
     test_zlib();
     test_item();
+    test_item_tidy();
     test_item_period();
     test_pvf();
     test_account_cargo();

@@ -404,6 +404,32 @@ def _connected(ctx, timeout=25.0):
 
 
 # ================================================================ 类型由 PVF 判定
+@core.case("item.tidy_worn_guard", needs=("gui", "db"), group="always",
+           desc="穿戴页禁止整理固定槽位，切回背包恢复整理按钮")
+def tidy_worn_guard(ctx):
+    if not ctx.ok("角色列表已载入", _connected(ctx)):
+        return
+    if not ctx.ok("选中测试角色", _select_char(ctx)):
+        return
+    _page(ctx, 0)
+    combo, button = ctx.ctl(1001), ctx.ctl(1008)
+    if not ctx.ok("子页与整理按钮存在", bool(combo and button)):
+        return
+    parent = u.GetParent(combo)
+    cno = ctx.char_no()
+    before = ctx.q1("SELECT equipslot FROM " + INVENTORY + " WHERE charac_no=%s", (cno,))
+    for sub, enabled in ((0, True), (1, False), (3, True), (1, False)):
+        u.SendMessageW(combo, core.CB_SETCURSEL, sub, 0)
+        u.SendMessageW(parent, core.WM_COMMAND, (1 << 16) | 1001, combo)
+        ctx.check("子页 %d 整理可用状态" % sub, _enabled(button), enabled)
+    # Direct commands must preserve fixed slots as well as disabled clicks.
+    u.PostMessageW(parent, core.WM_COMMAND, 1008, button)
+    time.sleep(0.5)
+    ctx.check("直接整理命令不弹确认框", bool(_tops("#32770", ctx.proc.pid)), False)
+    ctx.check("穿戴原始数据未改变",
+              ctx.q1("SELECT equipslot FROM " + INVENTORY + " WHERE charac_no=%s", (cno,)), before)
+
+
 @core.case("item.type_grant", needs=("gui", "db", "pvf"), group="manual",
            desc="发放页类型格只读、改编号就按 PVF 重判，编号 0/查不到时兜成消耗品")
 def type_grant(ctx):

@@ -473,6 +473,7 @@ static void item_reload(Page *p) {
     else if (!b || !b->ok) snprintf(b2, sizeof(b2), "该容器未载入");
     else snprintf(b2, sizeof(b2), "%s %d/%d 格", kSubName[sub], used, b->n);
     ui_text(s_info, b2);
+    ui_enable(GetDlgItem(GetParent(s_sub), I_TIDY), g.char_ok && sub != 1);
 }
 
 static void item_edit_sel(void) {
@@ -509,6 +510,7 @@ static void item_clear_sel(void) {
 static void item_tidy(void) {
     int sub = ui_combo_sel(s_sub);
     if (sub < 0) sub = 0;
+    if (sub == 1) return;
     Blob *b = app_page_blob(sub);
     if (!b || !b->ok) return;
     if (!item_writable()) return;
@@ -601,6 +603,7 @@ static void item_lock(Page *p) {
     HWND bs[4] = {GetDlgItem(p->wnd, I_EDIT), GetDlgItem(p->wnd, I_CLR),
                   GetDlgItem(p->wnd, I_CLRALL), GetDlgItem(p->wnd, I_BAD)};
     for (int i = 0; i < 4; i++) ui_enable(bs[i], on);
+    ui_enable(GetDlgItem(p->wnd, I_TIDY), on && ui_combo_sel(s_sub) != 1);
 }
 
 static void item_build(HWND parent) {
