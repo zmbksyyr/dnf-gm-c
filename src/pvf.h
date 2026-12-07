@@ -2,6 +2,7 @@
 // port of dnfpkgtool/pvfReader.py + cacheManager.py
 #pragma once
 #include "util.h"
+#include "item.h"
 
 typedef struct {
     u32  fn, len, crc, off;
@@ -114,6 +115,8 @@ int         pvf_item_kind(const Pvf *p, u32 id);
 u32         pvf_item_stack_limit(const Pvf *p, u32 id);   // 0 = 没声明上限（装备多如此）
 u32         pvf_item_usable_period(Pvf *p, u32 id);      // [usable period] 天数；0 = 未声明
 const char *pvf_kind_name(int kind);
+int         pvf_kind_item_type(int kind);   // PK_* -> IT_*（未命中按消耗品）
+int         pvf_kind_attach(int kind);      // PK_* -> 0 普通 / 1 时装 / 2 宠物
 
 const char *pvf_item_name(const Pvf *p, u32 id);
 // 物品文件路径（如 equipment/character/.../xxx.equ）。没有返回空串。

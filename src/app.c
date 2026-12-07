@@ -420,34 +420,17 @@ const char *app_item_name(u32 id, char *buf, int cap) {
 // 也能叠起来 —— 比留个 0 让物品格子整个失效要好。
 u8 app_item_type(u32 id) {
     if (!g.pvf_ok || !id) return IT_STACK;
-    switch (pvf_item_kind(&g.pvf, id)) {
-        case PK_EQUIP:
-        case PK_AVATAR:   return IT_EQUIP;
-        case PK_MATERIAL: return IT_MATERIAL;
-        case PK_QUEST:    return IT_QUEST;
-        case PK_CREATURE: return IT_CREATURE;
-        case PK_CREATURE_EQUIP: return IT_CREATURE_EQUIP;
-        case PK_CREATURE_STACK: return IT_CREATURE_STACK;
-        case PK_STACK:    return IT_STACK;
-        default:          return IT_STACK;
-    }
+    return (u8)pvf_kind_item_type(pvf_item_kind(&g.pvf, id));
 }
 
 // 显示用。括号里那几个字是给操作的人看的交代：类型到底是 PVF 说的还是兜底来的，
 // 一眼要能分出来 —— 发错类型不像发错数量，改回来要清背包。
 const char *app_item_type_text(u32 id) {
     if (!g.pvf_ok || !id) return "消耗品(默认)";
-    switch (pvf_item_kind(&g.pvf, id)) {
-        case PK_EQUIP:    return "装备";
-        case PK_AVATAR:   return "时装";
-        case PK_MATERIAL: return "材料";
-        case PK_QUEST:    return "任务材料";
-        case PK_CREATURE: return "宠物";
-        case PK_CREATURE_EQUIP: return "宠物装备";
-        case PK_CREATURE_STACK: return "宠物消耗品";
-        case PK_STACK:    return "消耗品";
-        default:          return "消耗品(未知编号)";
-    }
+    int kind = pvf_item_kind(&g.pvf, id);
+    // 未知编号仍然单独措辞：调用方要能分清“PVF 不认识”和“没有 PVF”。
+    if (kind == PK_NONE) return "消耗品(未知编号)";
+    return pvf_kind_name(kind);
 }
 
 // 堆叠上限。物品有 [stack limit]，一股脑往一个槽里塞 9999 就是「物品数量错误」——
@@ -467,12 +450,10 @@ u32 app_item_usable_period(u32 id) {
 int app_attach_kind(u32 id) {
     if (!id) return ACK_ITEM;
     if (g.pvf_ok) {
-        switch (pvf_item_kind(&g.pvf, id)) {
-            case PK_AVATAR:   return ACK_AVATAR;
-            case PK_CREATURE:
-            case PK_CREATURE_EQUIP:
-            case PK_CREATURE_STACK: return ACK_CREATURE;
-            default: break;
+        int kind = pvf_item_kind(&g.pvf, id);
+        if (kind != PK_NONE) {
+            int ack = pvf_kind_attach(kind);
+            if (ack) return ack;
         }
     }
     for (int i = 0; i < g.cre_ids.n; i++)

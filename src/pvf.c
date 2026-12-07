@@ -1277,18 +1277,45 @@ u32 pvf_item_stack_limit(const Pvf *p, u32 id) {
     return i >= 0 ? p->stk[i] : 0;
 }
 
+// PK_* 的单一映射：显示名、入库类型字节、邮件附件表。
+// 三处以前各写一份 switch，措辞和兜底会漂移；现在只有这张表。
+typedef struct {
+    u8 kind;
+    const char *name;
+    u8 it;      // IT_*
+    u8 attach;  // 0 普通 / 1 时装 / 2 宠物，与 app.h 的 ACK_* 对应
+} PvfKindInfo;
+
+static const PvfKindInfo kPvfKinds[] = {
+    {PK_EQUIP, "装备", IT_EQUIP, 0},
+    {PK_STACK, "消耗品", IT_STACK, 0},
+    {PK_MATERIAL, "材料", IT_MATERIAL, 0},
+    {PK_QUEST, "任务材料", IT_QUEST, 0},
+    {PK_AVATAR, "时装", IT_EQUIP, 1},
+    {PK_CREATURE, "宠物", IT_CREATURE, 2},
+    {PK_CREATURE_EQUIP, "宠物装备", IT_CREATURE_EQUIP, 2},
+    {PK_CREATURE_STACK, "宠物消耗品", IT_CREATURE_STACK, 2},
+};
+
+static const PvfKindInfo *pvf_kind_info(int kind) {
+    for (size_t i = 0; i < sizeof(kPvfKinds) / sizeof(kPvfKinds[0]); ++i)
+        if (kPvfKinds[i].kind == kind) return &kPvfKinds[i];
+    return NULL;
+}
+
 const char *pvf_kind_name(int kind) {
-    switch (kind) {
-        case PK_EQUIP: return "装备";
-        case PK_STACK: return "消耗品";
-        case PK_MATERIAL: return "材料";
-        case PK_QUEST: return "任务材料";
-        case PK_AVATAR: return "时装";
-        case PK_CREATURE: return "宠物";
-        case PK_CREATURE_EQUIP: return "宠物装备";
-        case PK_CREATURE_STACK: return "宠物消耗品";
-        default: return "未知";
-    }
+    const PvfKindInfo *info = pvf_kind_info(kind);
+    return info ? info->name : "未知";
+}
+
+int pvf_kind_item_type(int kind) {
+    const PvfKindInfo *info = pvf_kind_info(kind);
+    return info ? info->it : IT_STACK;
+}
+
+int pvf_kind_attach(int kind) {
+    const PvfKindInfo *info = pvf_kind_info(kind);
+    return info ? info->attach : 0;
 }
 
 const char *pvf_job_name(const Pvf *p, int job) {
