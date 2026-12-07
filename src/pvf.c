@@ -1430,31 +1430,19 @@ static void item_leafs_fill(Pvf *p, const Leaf *lf) {
     Buf data = {0};
     if (!pvf_read(p, lf, &data)) return;
     if (data.n < 7) { buf_free(&data); return; }
-    // 基础目录 = lst 自身所在目录，路径条目相对于它。
     char base[MAX_PATH * 2];
     if (!list_base_dir(lf->path, base, sizeof(base))) { buf_free(&data); return; }
-    size_t dirlen = strlen(base);
-    size_t cnt = (data.n - 2) / 5;
-    u32 pending = 0;
-    int has = 0;
-    for (size_t i = 0; i < cnt; i++) {
-        u8 t = data.p[2 + i * 5];
-        u32 v = rd32(data.p + 2 + i * 5 + 1);
-        if (t == 2) { pending = v; has = 1; continue; }
-        if (t != 7 || !has) continue;
-        has = 0;
-        const char *s = stab_get(&p->strings, (int)v);
-        if (!*s) continue;
-        int ti = key_index(&p->items, pending);
+    Vec pairs;
+    vec_init(&pairs, sizeof(LstPair));
+    parse_lst(p, &data, base, &pairs);
+    for (int i = 0; i < pairs.n; i++) {
+        const LstPair *pair = VEC_AT(&pairs, LstPair, i);
+        int ti = key_index(&p->items, pair->id);
         if (ti < 0 || p->ileaf[ti] >= 0) continue;
-        char path[MAX_PATH * 2];
-        if (dirlen) snprintf(path, sizeof(path), "%s/%s", base, s);
-        else snprintf(path, sizeof(path), "%s", s);
-        for (char *q = path; *q; q++)
-            if (*q >= 'A' && *q <= 'Z') *q = (char)(*q - 'A' + 'a');
-        const Leaf *sub = pvf_find(p, path);
+        const Leaf *sub = pvf_find(p, pair->path);
         if (sub) p->ileaf[ti] = (int)(sub - p->leafs);
     }
+    vec_free(&pairs);
     buf_free(&data);
 }
 
@@ -1499,15 +1487,15 @@ int pvf_item_catalog_selftest(void) {
         "equipment/sub/alt.equ",
         "equipment/sub/only.equ",
     };
-    char strings[] = "main.equ\0alt.equ\0only.equ\0[name]\0Main\0Alt\0Only";
+    char strings[] = "/main.equ\0alt.equ\0only.equ\0[name]\0Main\0Alt\0Only";
     u32 offsets[] = {
         0,
-        sizeof("main.equ"),
-        sizeof("main.equ") + sizeof("alt.equ"),
-        sizeof("main.equ") + sizeof("alt.equ") + sizeof("only.equ"),
-        sizeof("main.equ") + sizeof("alt.equ") + sizeof("only.equ") + sizeof("[name]"),
-        sizeof("main.equ") + sizeof("alt.equ") + sizeof("only.equ") + sizeof("[name]") + sizeof("Main"),
-        sizeof("main.equ") + sizeof("alt.equ") + sizeof("only.equ") + sizeof("[name]") + sizeof("Main") + sizeof("Alt"),
+        sizeof("/main.equ"),
+        sizeof("/main.equ") + sizeof("alt.equ"),
+        sizeof("/main.equ") + sizeof("alt.equ") + sizeof("only.equ"),
+        sizeof("/main.equ") + sizeof("alt.equ") + sizeof("only.equ") + sizeof("[name]"),
+        sizeof("/main.equ") + sizeof("alt.equ") + sizeof("only.equ") + sizeof("[name]") + sizeof("Main"),
+        sizeof("/main.equ") + sizeof("alt.equ") + sizeof("only.equ") + sizeof("[name]") + sizeof("Main") + sizeof("Alt"),
     };
     u8 main_list[12] = {0}, empty_list[2] = {0}, extra_list[22] = {0};
     main_list[2] = 2; wr32(main_list + 3, 101);
