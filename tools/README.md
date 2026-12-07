@@ -26,6 +26,17 @@ python tools\regress.py --only gm.       # 名字前缀过滤
 前置：Python 3 + `pip install pillow pymysql`；一个能连上的测试库；已编译的 exe。
 数据库参数读产物目录下的 `config/settings.ini`（程序自己写的），读不到用内置默认值。
 
+## 静态一致性检查
+
+```
+python tools\check_bridge.py        # 桥接 C/Lua 注册表一致性
+python tools\test_check_bridge.py   # 检查器自测
+```
+
+桥接的版本号与操作名同时存在于 `src/db_online.c` 与 `src/gm_bridge.lua`。
+两边漂移不会编译失败，只会在真实服务端运行时报错；本检查把这种漂移前移到提交前。
+UI 映射与 README 版本表的缺口只告警，不阻塞。
+
 ### 数据层故障注入与参考项目对照
 
 ```
