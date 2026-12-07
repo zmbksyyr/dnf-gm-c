@@ -1,6 +1,6 @@
-# tools
+# GM 构建与回归
 
-开发机用的两件事：本地编译、回归测试。发布产物由 `.github/workflows/build.yml` 生成，与本目录无关。
+下列命令从仓库根目录运行。发布构建见 `.github/workflows/build.yml`。
 
 ## 编译
 
@@ -33,9 +33,7 @@ python tools\check_bridge.py        # 桥接 C/Lua 注册表一致性
 python tools\test_check_bridge.py   # 检查器自测
 ```
 
-桥接的版本号与操作名同时存在于 `src/db_online.c` 与 `src/gm_bridge.lua`。
-两边漂移不会编译失败，只会在真实服务端运行时报错；本检查把这种漂移前移到提交前。
-UI 映射与 README 版本表的缺口只告警，不阻塞。
+检查在线操作名和版本的 C/Lua 映射。UI 和 README 缺项只报 warning。
 
 ### 数据层故障注入与参考项目对照
 
@@ -44,20 +42,7 @@ python tools\db_integration.py --build
 python tools\compare_item.py --build
 ```
 
-前者编译无窗口探针，直接调用生产数据层，验证事务中途失败、附件归属、克隆槽位、
-备份取消与特殊列、还原会话恢复、SQL 模式及 MySQL 分包边界，以及泡点缺行建账、
-重复结算、目标冻结、溢出保护和跨收件人/跨批次故障回滚。需要测试库的建表、
-建触发器权限；用例在 finally 中清理临时记录、触发器与自增计数。
-只在测试库执行，并与 GUI 回归、游戏服务和其他写入者错开。
-
-职业定向回归为 `DataTests.test_job_offline_ownership_deletion_and_idempotence` 与
-`DataTests.test_job_login_changes_while_waiting_for_account_lock`，覆盖归属、删除、在线、
-合法／非法幂等与调用方检查后上线的受控 SQL 竞态；保留编号夹具会在退出时清理。
-`DataTests.test_job_packed_byte_storage_and_readback` 覆盖完整字节的 SQL 存储、
-详情与列表读回、严格模式、重复写入和越界拒绝；`gm.profession.packed` 验证实际下拉框
-回填、只改职业保留原值，以及修改转职／觉醒时保留独立高位。
-`DataTests.test_job_existing_selection_slot_and_atomic_rollback` 验证职业／觉醒同步现有选角槽位，
-保留其余字节及计数，并在缓存损坏、拒写或静默丢写时将角色表一并回滚。
+数据探针直接调用生产数据层，覆盖写入/恢复事务、归属、槽位、回读、幂等和故障回滚。使用可建表和触发器的独立测试库，与 GUI、游戏及其他写入者错开。用例在 `finally` 恢复临时记录、触发器和自增值。职业锁与选角同步的定向用例见 [db_integration.py](db_integration.py)。
 
 `DataTests.test_live_bubble_skips_inactive_accounts_without_rewarding_or_mutating_them`
 单独验证真实游戏桥接对残留在线标记的处理：须显式设置 `DNF_GM_TEST_LIVE_BRIDGE=1`，
@@ -80,14 +65,7 @@ python -m pip install --target ..\_build\audit\pydeps zhconv setuptools
 python tools\compare_resources.py --build --pvf "路径\Script.pvf" --images "路径\ImagePacks2"
 ```
 
-此工具通过 `resource_probe.c` 调用生产解析器，只读游戏资源，不连接数据库。
-逐项比较文件树元数据，抽样比较解密字节、物品名称、堆叠上限和装备类型，
-核对经验表的原始 32 位值，并验证初次与缓存加载结果一致。提供 `--images` 时还会
-建立 NPK 索引、解码各类图标并生成物品详情；它不验证游戏内显示与领取。
-参考类直接从两个 Python 项目抽取，保留其真实 `zhconv` 简繁转换；C 名称在比较时
-转为简体，原文差异单独记录。可重复传 `--reference 路径/pvfReader.py` 指定参考。
-报告写入 `..\_build\audit\resources-check.json`，初次加载可能使用已有缓存；
-耗时仅供本机观察，不代表跨机器基准。
+生产解析器与两个参考实现逐项比较文件树，抽查解密、名称、堆叠、装备类型、经验和缓存。可重复传 `--reference 路径/pvfReader.py`；`--images` 会解码图标、生成详情。报告在 `..\_build\audit\resources-check.json`，首次加载可能命中缓存。
 
 特殊道具发放的界面回归：
 
@@ -179,5 +157,3 @@ DNF_GM.exe --selftest
 不建窗口、不连库，只跑纯函数：编码、MD5/SHA1、zlib 往返与校验、物品 blob 打包解包、
 PVF 解密互逆，以及 UTF-8 边界、转换缓冲区边界、固定/动态 Huffman 流和解压上限。
 结果同时写 `config/selftest.txt`，退出码非 0 表示有失败项；CI 每次构建都会跑。
-
-
