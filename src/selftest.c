@@ -304,6 +304,20 @@ static void test_item_tidy(void) {
        !memcmp(before, worn.items, sizeof(before)));
     blob_free(&worn);
 
+    Blob pets = {0};
+    pets.n = 102;
+    pets.items = (Item *)xalloc(sizeof(Item) * 102);
+    memset(pets.items, 0, sizeof(Item) * 102);
+    item_set_type(&pets.items[98], IT_CREATURE);
+    item_set_id(&pets.items[98], 63082);
+    item_set_type(&pets.items[101], IT_EQUIP);
+    item_set_id(&pets.items[101], 63524);
+    Item pet_before[102];
+    memcpy(pet_before, pets.items, sizeof(pet_before));
+    ok("整理不移动已装备宠物和神器", app_item_compact(2, &pets) == 0 &&
+       !memcmp(pet_before, pets.items, sizeof(pet_before)));
+    blob_free(&pets);
+
     Blob bag = {0};
     bag.n = 249;
     bag.items = (Item *)xalloc(sizeof(Item) * 249);

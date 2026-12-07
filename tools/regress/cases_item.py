@@ -405,7 +405,7 @@ def _connected(ctx, timeout=25.0):
 
 # ================================================================ 类型由 PVF 判定
 @core.case("item.tidy_worn_guard", needs=("gui", "db"), group="always",
-           desc="穿戴页禁止整理固定槽位，切回背包恢复整理按钮")
+           desc="穿戴与宠物页禁止整理固定槽位，切回背包恢复整理按钮")
 def tidy_worn_guard(ctx):
     if not ctx.ok("角色列表已载入", _connected(ctx)):
         return
@@ -418,7 +418,7 @@ def tidy_worn_guard(ctx):
     parent = u.GetParent(combo)
     cno = ctx.char_no()
     before = ctx.q1("SELECT equipslot FROM " + INVENTORY + " WHERE charac_no=%s", (cno,))
-    for sub, enabled in ((0, True), (1, False), (3, True), (1, False)):
+    for sub, enabled in ((0, True), (1, False), (2, False), (3, True), (1, False)):
         u.SendMessageW(combo, core.CB_SETCURSEL, sub, 0)
         u.SendMessageW(parent, core.WM_COMMAND, (1 << 16) | 1001, combo)
         ctx.check("子页 %d 整理可用状态" % sub, _enabled(button), enabled)
