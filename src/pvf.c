@@ -269,10 +269,15 @@ int pvf_extract(const Pvf *p, const char *inner, const char *outer, Err err) {
     buf_free(&d);
     return ok;
 }
+static int leaf_data_in_bounds(const Pvf *p, const Leaf *lf) {
+    if (!p || !lf || !p->base) return 0;
+    size_t start = (size_t)p->data_start + lf->off;
+    return start <= p->size && lf->len <= p->size - start;
+}
+
 int pvf_read(const Pvf *p, const Leaf *lf, Buf *out) {
     buf_clear(out);
-    if (!p || !lf || !p->base) return 0;
-    if ((size_t)p->data_start + lf->off + lf->len > p->size) return 0;
+    if (!leaf_data_in_bounds(p, lf)) return 0;
     buf_reserve(out, (size_t)lf->len + 4);
     memcpy(out->p, p->base + p->data_start + lf->off, lf->len);
     out->n = lf->len;
@@ -1440,7 +1445,7 @@ static void item_leafs_fill(Pvf *p, const Leaf *lf) {
         int ti = key_index(&p->items, pair->id);
         if (ti < 0 || p->ileaf[ti] >= 0) continue;
         const Leaf *sub = pvf_find(p, pair->path);
-        if (sub) p->ileaf[ti] = (int)(sub - p->leafs);
+        if (leaf_data_in_bounds(p, sub)) p->ileaf[ti] = (int)(sub - p->leafs);
     }
     vec_free(&pairs);
     buf_free(&data);
@@ -1542,6 +1547,17 @@ int pvf_item_catalog_selftest(void) {
              !strcmp(pvf_item_name(&p, 202), "Only") &&
              !strcmp(path202, "equipment/sub/only.equ") &&
              pvf_item_kind(&p, 101) == PK_EQUIP && pvf_item_kind(&p, 202) == PK_EQUIP;
+
+    // If the preferred definition cannot be read, names and details must both
+    // fall through to the same readable extension definition.
+    leaves[3].off = next;
+    free(p.ileaf);
+    p.ileaf = NULL;
+    build_dicts(&p, (PvfProg){0});
+    pvf_item_path(&p, 101, path101, sizeof(path101));
+    ok = ok && p.items.n == 2 &&
+         !strcmp(pvf_item_name(&p, 101), "Alt") &&
+         !strcmp(path101, "equipment/sub/alt.equ");
 
     idtab_free(&p.items);
     idtab_free(&p.jobs);
