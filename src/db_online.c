@@ -1,5 +1,6 @@
 // Original game memory is authoritative for online inventory balances.
 #include "db_priv.h"
+#include "bridge_proto.h"
 
 void db_online_capabilities(Db *d, Vec *chars) {
     int any=0;
@@ -14,7 +15,7 @@ void db_online_capabilities(Db *d, Vec *chars) {
     str_cat(&s,"SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA='d_taiwan' "
                "AND TABLE_NAME REGEXP '^dnf_gm_(hosts|online)_v([1-9]|1[01])$'");
     int ok=select1(d,&s,&r);
-    if(ok) for(int i=0;i<r.nrow;i++) for(int v=1;v<=11;v++) {
+    if(ok) for(int i=0;i<r.nrow;i++) for(int v=1;v<=BRIDGE_VERSION_MAX;v++) {
         char name[40];snprintf(name,sizeof(name),"dnf_gm_hosts_v%d",v);
         if(!strcmp(my_text(&r,i,0),name)) hosts|=1u<<(v-1);
         snprintf(name,sizeof(name),"dnf_gm_online_v%d",v);
@@ -25,7 +26,7 @@ void db_online_capabilities(Db *d, Vec *chars) {
     if(ok && available) {
         str_cat(&s,"SELECT l.m_id,BIT_OR(h.cap) FROM taiwan_login.login_account_3 l JOIN (");
         int first=1;
-        for(int v=1;v<=11;v++) if(available&(1u<<(v-1))) {
+        for(int v=1;v<=BRIDGE_VERSION_MAX;v++) if(available&(1u<<(v-1))) {
             if(!first) str_cat(&s," UNION ALL ");
             str_catf(&s,"SELECT channel_no,%u AS cap FROM d_taiwan.dnf_gm_hosts_v%d "
                 "WHERE seen>DATE_SUB(NOW(6),INTERVAL 5 SECOND)",1u<<(v-1),v);
@@ -61,15 +62,14 @@ static int online_submit(Db *d, const Charac *c, u32 amount, const u32 *extra, c
     if(ok && r.nrow==1) cp_text(request->token,sizeof(request->token),&r,0,0);
     my_free(&r);str_clear(&s);
     if(!ok || strlen(request->token)!=32) goto failed;
+    const BridgeOp *op=bridge_op(version);
+    if(!op) {snprintf(err,ERRBUF,"不支持的在线桥接版本 %d",version);goto failed;}
     str_catf(&s,"INSERT INTO d_taiwan.dnf_gm_online_v%d "
-        "(token,m_id,charac_no,operation,amount%s,created,expires,updated) ",version,
-        version==6?",amount_point":version==9?",amount_exp":version==10?",amount_win,amount_point":
-        version==11?",amount_slot":extra?",amount_sp2,amount_tp,amount_tp2":"");
+        "(token,m_id,charac_no,operation,amount%s,created,expires,updated) ",version,op->columns);
     if(c->no) {
         str_catf(&s,"SELECT '%s',c.m_id,c.charac_no,'%s',%u",request->token,operation,amount);
-        if(version==9 || version==11) str_catf(&s,",%u",extra[0]);
-        else if(version==10) str_catf(&s,",%u,%u",extra[0],extra[1]);
-        else if(extra) str_catf(&s,",%u,%u,%u",extra[0],extra[1],extra[2]);
+        if(op->values && !extra) {snprintf(err,ERRBUF,"在线桥接缺少参数");goto failed;}
+        for(int i=0;i<op->values;i++) str_catf(&s,",%u",extra[i]);
         str_catf(&s,",NOW(6),DATE_ADD(NOW(6),INTERVAL 20 SECOND),NOW(6) "
             "FROM taiwan_cain.charac_info c WHERE c.charac_no=%u AND c.m_id=%u AND c.delete_flag=0 ",c->no,c->mid);
     }
@@ -179,7 +179,7 @@ int db_online_billing_submit(Db *d,u32 mid,OnlineCommand *request,Err err) {
 }
 
 int db_online_finish(Db *d, OnlineCommand *request, Err err) {
-    int version=request->version>=1 && request->version<=11?request->version:1;
+    int version=request->version>=1 && request->version<=BRIDGE_VERSION_MAX?request->version:1;
     Str s={0};MyResult r={0};
     u64 deadline=now_ms()+22000;
     int stopped=0,ok=0;

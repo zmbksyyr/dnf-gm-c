@@ -24,6 +24,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 DB_ONLINE = ROOT / "src" / "db_online.c"
+BRIDGE_PROTO = ROOT / "src" / "bridge_proto.h"
 LUA_BRIDGE = ROOT / "src" / "gm_bridge.lua"
 UI_CHAR = ROOT / "src" / "ui_char.c"
 README = ROOT / "README.md"
@@ -64,6 +65,21 @@ def lua_registry(text: str) -> dict[int, set[str]]:
 def c_version_bounds(text: str) -> set[int]:
     """The literal upper bounds written next to the version loops."""
     return {int(value) for value in re.findall(r"(?:v|version)<=(\d+)", text)}
+
+
+def bridge_version_max(text: str) -> int | None:
+    """BRIDGE_VERSION_MAX from src/bridge_proto.h, if present."""
+    match = re.search(r"#define\s+BRIDGE_VERSION_MAX\s+(\d+)", text)
+    return int(match.group(1)) if match else None
+
+
+def effective_bounds(db_text: str, proto_text: str) -> set[int]:
+    """Bound values the C side declares, literal or via BRIDGE_VERSION_MAX."""
+    bounds = c_version_bounds(db_text)
+    declared = bridge_version_max(proto_text)
+    if declared is not None:
+        bounds |= {declared}
+    return bounds
 
 
 def ui_versions(text: str) -> set[int]:
@@ -121,10 +137,11 @@ def main() -> int:
     lua_text = LUA_BRIDGE.read_text(encoding="utf-8")
     c = c_registry(db_text)
     lua = lua_registry(lua_text)
+    bounds = effective_bounds(db_text, BRIDGE_PROTO.read_text(encoding="utf-8"))
     errors, warnings = compare(
         c,
         lua,
-        c_version_bounds(db_text),
+        bounds,
         ui_versions(UI_CHAR.read_text(encoding="utf-8")),
         readme_versions(README.read_text(encoding="utf-8")),
     )

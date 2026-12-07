@@ -90,11 +90,18 @@ class RepositoryTests(unittest.TestCase):
         lua_text = check_bridge.LUA_BRIDGE.read_text(encoding="utf-8")
         c = check_bridge.c_registry(db_text)
         lua = check_bridge.lua_registry(lua_text)
+        self.assertEqual(
+            check_bridge.bridge_version_max(
+                check_bridge.BRIDGE_PROTO.read_text(encoding="utf-8")),
+            max(lua),
+            "BRIDGE_VERSION_MAX must equal the highest gm_bridge.lua version",
+        )
         self.assertGreaterEqual(len(lua), 11)
         errors, _ = check_bridge.compare(
             c,
             lua,
-            check_bridge.c_version_bounds(db_text),
+            check_bridge.effective_bounds(
+                db_text, check_bridge.BRIDGE_PROTO.read_text(encoding="utf-8")),
             check_bridge.ui_versions(check_bridge.UI_CHAR.read_text(encoding="utf-8")),
             check_bridge.readme_versions(check_bridge.README.read_text(encoding="utf-8")),
         )
