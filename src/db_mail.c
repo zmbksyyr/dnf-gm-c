@@ -253,7 +253,7 @@ int db_send_item_mail_ex(Db *d, const Charac *c, const char *sender, const char 
         str_catf(&s,
                  "INSERT INTO taiwan_cain_2nd.user_items "
                  "(charac_no,it_id,expire_date,obtain_from,reg_date,stat,jewel_socket) "
-                 "VALUES (%u,%u,'9999-12-31 23:59:59',1,'%s',2,X'')",
+                 "VALUES (%u,%u,'" GM_TS_NEVER "',1,'%s',2,X'')",
                  c->no, g->id, ts0);
         if (!run(d, &s)) { snprintf(err, ERRBUF, "建时装行：%s", d->err); str_free(&s); str_free(&es); goto fail; }
         if (!mail_insert_id(d, &add_info, err)) { str_free(&s); str_free(&es); goto fail; }
@@ -264,7 +264,7 @@ int db_send_item_mail_ex(Db *d, const Charac *c, const char *sender, const char 
         str_catf(&s,
                  "INSERT INTO taiwan_cain_2nd.creature_items "
                  "(charac_no,it_id,expire_date,reg_date,stat,item_lock_key,creature_type,stomach) "
-                 "VALUES (%u,%u,'9999-12-31 23:59:59','%s',0,0,0,100)",
+                 "VALUES (%u,%u,'" GM_TS_NEVER "','%s',0,0,0,100)",
                  c->no, g->id, ts0);
         if (!run(d, &s)) { snprintf(err, ERRBUF, "建宠物行：%s", d->err); str_free(&s); str_free(&es); goto fail; }
         if (!mail_insert_id(d, &add_info, err)) { str_free(&s); str_free(&es); goto fail; }
@@ -307,7 +307,7 @@ int db_send_item_mail_ex(Db *d, const Charac *c, const char *sender, const char 
     }
     if (ok && item_table) {
         str_clear(&s);
-        str_catf(&s, "SELECT charac_no=%u AND it_id=%u AND expire_date='9999-12-31 23:59:59' AND %s "
+        str_catf(&s, "SELECT charac_no=%u AND it_id=%u AND expire_date='" GM_TS_NEVER "' AND %s "
             "FROM taiwan_cain_2nd.%s WHERE ui_id=%llu FOR UPDATE", c->no, g->id,
             avata_flag ? "stat=2 AND obtain_from=1" : "stat=0 AND item_lock_key=0 AND creature_type=0 AND stomach=100",
             item_table, (unsigned long long)add_info);
@@ -474,7 +474,7 @@ int db_set_pet_full(Db *d, const Charac *c, u32 ui_id, Err err) {
 }
 
 int db_set_pet_expire(Db *d, const Charac *c, u32 ui_id, Err err) {
-    return companion_edit(d, c, ui_id, 0, "expire_date", "'9999-12-31 23:59:59'", err);
+    return companion_edit(d, c, ui_id, 0, "expire_date", "'" GM_TS_NEVER "'", err);
 }
 
 int db_delete_pet(Db *d, const Charac *c, u32 ui_id, Err err) {
@@ -508,7 +508,7 @@ int db_set_avatar_hidden(Db *d, const Charac *c, u32 ui_id, int hidden, Err err)
 }
 
 int db_set_avatar_expire(Db *d, const Charac *c, u32 ui_id, Err err) {
-    return companion_edit(d, c, ui_id, 1, "expire_date", "'9999-12-31 23:59:59'", err);
+    return companion_edit(d, c, ui_id, 1, "expire_date", "'" GM_TS_NEVER "'", err);
 }
 
 int db_delete_avatar(Db *d, const Charac *c, u32 ui_id, Err err) {

@@ -7,6 +7,14 @@
 enum { GM_SKILL_POINT_MAX = 65535 }; // Original skill notification uses unsigned 16-bit counters.
 enum { GM_INVENTORY_WEIGHT = 99999999 }; // Existing one-click weight-capacity target.
 
+// Date sentinels. Two different "forever" values exist on purpose:
+// postal / creature expiry uses 9999 (the original game's convention), while
+// member_punish_info.end_time uses 2099 because some servers compute
+// end_time - start_time, where 9999 would overflow.
+#define GM_TS_NEVER       "9999-12-31 23:59:59"
+#define GM_TS_BAN_FOREVER "2099-12-31 23:59:59"
+#define GM_TS_ZERO        "0000-00-00"
+
 typedef struct {
     u32  no, mid;
     char name[64];        // UTF-8

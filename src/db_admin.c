@@ -174,7 +174,7 @@ int db_add_event_info(Db *d, u32 id, const char *name, const char *explain, Err 
     str_catf(&s,
              "INSERT INTO d_taiwan.dnf_event_info "
              "(event_id,event_name,event_explain,apply_type,start_date,end_date) "
-             "VALUES (%u,'%s','%s',0,'0000-00-00','0000-00-00')", id, en, ee);
+             "VALUES (%u,'%s','%s',0,'" GM_TS_ZERO "','" GM_TS_ZERO "')", id, en, ee);
     free(en);
     free(ee);
     int ok = run(d, &s);
@@ -268,7 +268,7 @@ int db_ban(Db *d, u32 mid, int days, int type, int value, const char *reason, Er
              st.wMinute, st.wSecond);
     if (days <= 0) {
         // 永久封禁：结束时间推到很远
-        snprintf(end, sizeof(end), "2099-12-31 23:59:59");
+        snprintf(end, sizeof(end), "%s", GM_TS_BAN_FOREVER);
     } else {
         FILETIME ft;
         SystemTimeToFileTime(&st, &ft);
