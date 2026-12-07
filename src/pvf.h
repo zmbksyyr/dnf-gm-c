@@ -75,6 +75,7 @@ int   pvf_open(Pvf *p, const char *path, PvfProg prog, Err err);   // 命中缓�
 void  pvf_close(Pvf *p);
 void  pvf_decrypt(u8 *p, size_t n, u32 crc);              // 读：异或 + 右旋 6 位
 void  pvf_encrypt(u8 *p, size_t n, u32 crc);              // 逆变换：左旋 6 位 + 异或（自检用）
+int   pvf_item_catalog_selftest(void);                     // 清单优先级、相对目录和重复 ID
 const Leaf *pvf_find(const Pvf *p, const char *path);
 // 列出/导出内部文件：给排障与数据提取用，不参与 GM 业务。
 int   pvf_list(const Pvf *p, Buf *out);

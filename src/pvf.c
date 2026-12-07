@@ -2,7 +2,7 @@
 #include "pvf.h"
 
 #define XOR_KEY 0x81A79011u
-#define CACHE_MAGIC "PVFCB\0"   // B：按 stackable type 区分宠物消耗品
+#define CACHE_MAGIC "PVFCC\0"   // C：物品名称、分类、堆叠和路径共用完整清单顺序
 #define CACHE_MAGIC_LEN 6
 
 // ---------------- 解密 ----------------
@@ -155,8 +155,10 @@ typedef struct {
 } KeyIdx;
 
 static int cmp_keyidx(const void *a, const void *b) {
-    u32 x = ((const KeyIdx *)a)->key, y = ((const KeyIdx *)b)->key;
-    return x < y ? -1 : x > y ? 1 : 0;
+    const KeyIdx *x = (const KeyIdx *)a, *y = (const KeyIdx *)b;
+    if (x->key != y->key) return x->key < y->key ? -1 : 1;
+    // Equal keys retain insertion priority after qsort: the first list wins.
+    return x->idx < y->idx ? -1 : x->idx > y->idx ? 1 : 0;
 }
 
 static void ib_sort(IdBuild *b) {
@@ -169,11 +171,14 @@ static void ib_sort(IdBuild *b) {
     u32 *ns = (u32 *)xalloc(sizeof(u32) * (size_t)n);
     u8  *nd = b->kind ? (u8 *)xalloc((size_t)n) : NULL;
     u32 *nt = b->stk ? (u32 *)xalloc(sizeof(u32) * (size_t)n) : NULL;
+    int unique = 0;
     for (int i = 0; i < n; i++) {
-        nk[i] = ki[i].key;
-        ns[i] = b->t->stroff[ki[i].idx];
-        if (nd) nd[i] = b->kind[ki[i].idx];
-        if (nt) nt[i] = b->stk[ki[i].idx];
+        if (unique && nk[unique - 1] == ki[i].key) continue;
+        nk[unique] = ki[i].key;
+        ns[unique] = b->t->stroff[ki[i].idx];
+        if (nd) nd[unique] = b->kind[ki[i].idx];
+        if (nt) nt[unique] = b->stk[ki[i].idx];
+        unique++;
     }
     free(ki);
     free(b->t->key);
@@ -188,6 +193,7 @@ static void ib_sort(IdBuild *b) {
         free(b->stk);
         b->stk = nt;
     }
+    b->t->n = unique;
 }
 
 // ---------------- 路径索引 ----------------
@@ -663,16 +669,73 @@ static u8 kind_of_stack(const char *path) {
     return PK_STACK;
 }
 
+static int ends_with_lst(const char *path) {
+    size_t n = strlen(path);
+    if (n < 4) return 0;
+    const char *s = path + n - 4;
+    return s[0] == '.' && (s[1] == 'l' || s[1] == 'L') &&
+           (s[2] == 's' || s[2] == 'S') && (s[3] == 't' || s[3] == 'T');
+}
+
+typedef u8 (*ItemKindFn)(const char *path);
+
+typedef struct {
+    const Leaf *leaf;
+    ItemKindFn  kind;
+} ItemList;
+
+static ItemKindFn item_list_kind(const char *path) {
+    if (!strncmp(path, "equipment/", 10)) return kind_of_equip;
+    if (!strncmp(path, "stackable/", 10)) return kind_of_stack;
+    return NULL;
+}
+
+// One canonical order feeds both dictionary construction and the lazy path index.
+// Main lists have explicit priority; all extension lists then use normalized path order.
+static void item_lists(Pvf *p, Vec *out) {
+    static const char *main_lists[] = {"equipment/equipment.lst", "stackable/stackable.lst"};
+    vec_clear(out);
+    for (int i = 0; i < COUNT_OF(main_lists); i++) {
+        const Leaf *leaf = pvf_find(p, main_lists[i]);
+        if (!leaf) continue;
+        ItemList *item = VEC_ADD(out, ItemList);
+        item->leaf = leaf;
+        item->kind = item_list_kind(leaf->path);
+    }
+    for (int i = 0; i < p->nby_path; i++) {
+        const Leaf *leaf = &p->leafs[p->by_path[i]];
+        ItemKindFn kind = item_list_kind(leaf->path);
+        if (!kind || !ends_with_lst(leaf->path) ||
+                !strcmp(leaf->path, main_lists[0]) || !strcmp(leaf->path, main_lists[1])) continue;
+        ItemList *item = VEC_ADD(out, ItemList);
+        item->leaf = leaf;
+        item->kind = kind;
+    }
+}
+
+static int list_base_dir(const char *path, char *out, size_t cap) {
+    const char *slash = strrchr(path, '/');
+    size_t n = slash ? (size_t)(slash - path) : 0;
+    if (n + 1 > cap) return 0;
+    if (n) memcpy(out, path, n);
+    out[n] = 0;
+    return 1;
+}
+
 // 把 lst 里每个 id 的名称塞进 ib。kof 非空时按文件路径顺手记下分类
-static void lst_into_idtab(Pvf *p, const char *lst_path, const char *base_dir, IdBuild *ib,
-                           u8 (*kof)(const char *path)) {
-    const Leaf *lf = pvf_find(p, lst_path);
+static void lst_into_idtab(Pvf *p, const Leaf *lf, IdBuild *ib, ItemKindFn kof) {
     if (!lf) return;
     Buf data = {0};
     if (!pvf_read(p, lf, &data)) { buf_free(&data); return; }
 
     Vec pairs;
     vec_init(&pairs, sizeof(LstPair));
+    char base_dir[MAX_PATH * 2];
+    if (!list_base_dir(lf->path, base_dir, sizeof(base_dir))) {
+        buf_free(&data);
+        vec_free(&pairs);
+        return;
+    }
     parse_lst(p, &data, base_dir, &pairs);
     buf_free(&data);
 
@@ -819,8 +882,14 @@ static void build_dicts(Pvf *p, PvfProg prog) {
     {
         IdBuild ib;
         ib_init2(&ib, &p->items, 1);    // 物品表要带分类和堆叠上限，别的表不要
-        lst_into_idtab(p, "equipment/equipment.lst", "equipment", &ib, kind_of_equip);
-        lst_into_idtab(p, "stackable/stackable.lst", "stackable", &ib, kind_of_stack);
+        Vec lists;
+        vec_init(&lists, sizeof(ItemList));
+        item_lists(p, &lists);
+        for (int i = 0; i < lists.n; i++) {
+            const ItemList *item = VEC_AT(&lists, ItemList, i);
+            lst_into_idtab(p, item->leaf, &ib, item->kind);
+        }
+        vec_free(&lists);
         ib_sort(&ib);
         p->kind = ib.kind;
         p->stk = ib.stk;
@@ -876,8 +945,8 @@ static void build_dicts(Pvf *p, PvfProg prog) {
         // 单独存一张表，只用来认「这个编号属于宠物」。
         IdBuild ib;
         ib_init(&ib, &p->cre);
-        lst_into_idtab(p, "creature/creature.lst", "creature", &ib, NULL);
-        lst_into_idtab(p, "pet/pet.lst", "pet", &ib, NULL);
+        lst_into_idtab(p, pvf_find(p, "creature/creature.lst"), &ib, NULL);
+        lst_into_idtab(p, pvf_find(p, "pet/pet.lst"), &ib, NULL);
         ib_sort(&ib);
     }
 
@@ -1356,26 +1425,15 @@ u32 pvf_item_at(const Pvf *p, int i, const char **name) {
 // 记录格式：2 字节头 + 每条 5 字节（1 字节类型 + 4 字节值）。类型 2 是物品编号，
 // 类型 7 是字符串表下标（相对该 lst 所在目录的路径）。不再写死两个文件名：
 // 只要在 equipment/ 或 stackable/ 下的 .lst 都按同一规则处理，新增 lst 自动生效。
-static int ends_with_lst(const char *path) {
-    size_t n = strlen(path);
-    if (n < 4) return 0;
-    const char *s = path + n - 4;
-    return s[0] == '.' && (s[1] == 'l' || s[1] == 'L') &&
-           (s[2] == 's' || s[2] == 'S') && (s[3] == 't' || s[3] == 'T');
-}
 
 static void item_leafs_fill(Pvf *p, const Leaf *lf) {
     Buf data = {0};
     if (!pvf_read(p, lf, &data)) return;
     if (data.n < 7) { buf_free(&data); return; }
     // 基础目录 = lst 自身所在目录，路径条目相对于它。
-    const char *lst = lf->path;
-    size_t dirlen = 0;
-    for (const char *q = lst; *q; q++) if (*q == '/') dirlen = (size_t)(q - lst);
-    char base[MAX_PATH];
-    if (dirlen >= sizeof(base)) { buf_free(&data); return; }
-    memcpy(base, lst, dirlen);
-    base[dirlen] = 0;
+    char base[MAX_PATH * 2];
+    if (!list_base_dir(lf->path, base, sizeof(base))) { buf_free(&data); return; }
+    size_t dirlen = strlen(base);
     size_t cnt = (data.n - 2) / 5;
     u32 pending = 0;
     int has = 0;
@@ -1405,16 +1463,110 @@ static void item_leafs(Pvf *p) {
     int n = p->items.n;
     p->ileaf = (int *)xalloc(sizeof(int) * (size_t)(n > 0 ? n : 1));
     for (int i = 0; i < n; i++) p->ileaf[i] = -1;
-    // 固定先后顺序：equipment 优先于 stackable，与旧行为一致。
-    static const char *roots[] = {"equipment/", "stackable/"};
-    for (size_t r = 0; r < sizeof(roots) / sizeof(roots[0]); r++) {
-        size_t rl = strlen(roots[r]);
-        for (int i = 0; i < p->nleaf; i++) {
-            const Leaf *lf = &p->leafs[i];
-            if (strncmp(lf->path, roots[r], rl) != 0 || !ends_with_lst(lf->path)) continue;
-            item_leafs_fill(p, lf);
-        }
+    Vec lists;
+    vec_init(&lists, sizeof(ItemList));
+    item_lists(p, &lists);
+    for (int i = 0; i < lists.n; i++) {
+        const ItemList *item = VEC_AT(&lists, ItemList, i);
+        item_leafs_fill(p, item->leaf);
     }
+    vec_free(&lists);
+}
+
+static void fixture_leaf_data(Leaf *leaf, char *path, u8 *archive, u32 *next,
+                              const u8 *plain, u32 raw_len, u32 crc) {
+    u32 len = (raw_len + 3U) & ~3U;
+    memset(leaf, 0, sizeof(*leaf));
+    leaf->path = path;
+    leaf->len_raw = raw_len;
+    leaf->len = len;
+    leaf->crc = crc;
+    leaf->off = *next;
+    memset(archive + *next, 0, len);
+    memcpy(archive + *next, plain, raw_len);
+    pvf_encrypt(archive + *next, len, crc);
+    *next += len;
+}
+
+int pvf_item_catalog_selftest(void) {
+    // Six-file synthetic archive: the extension list redefines 101 and alone defines 202.
+    // The main definition must win, while 202 must still enter every item index.
+    char paths[][48] = {
+        "equipment/equipment.lst",
+        "stackable/stackable.lst",
+        "equipment/sub/extra.lst",
+        "equipment/main.equ",
+        "equipment/sub/alt.equ",
+        "equipment/sub/only.equ",
+    };
+    char strings[] = "main.equ\0alt.equ\0only.equ\0[name]\0Main\0Alt\0Only";
+    u32 offsets[] = {
+        0,
+        sizeof("main.equ"),
+        sizeof("main.equ") + sizeof("alt.equ"),
+        sizeof("main.equ") + sizeof("alt.equ") + sizeof("only.equ"),
+        sizeof("main.equ") + sizeof("alt.equ") + sizeof("only.equ") + sizeof("[name]"),
+        sizeof("main.equ") + sizeof("alt.equ") + sizeof("only.equ") + sizeof("[name]") + sizeof("Main"),
+        sizeof("main.equ") + sizeof("alt.equ") + sizeof("only.equ") + sizeof("[name]") + sizeof("Main") + sizeof("Alt"),
+    };
+    u8 main_list[12] = {0}, empty_list[2] = {0}, extra_list[22] = {0};
+    main_list[2] = 2; wr32(main_list + 3, 101);
+    main_list[7] = 7; wr32(main_list + 8, 0);
+    extra_list[2] = 2; wr32(extra_list + 3, 101);
+    extra_list[7] = 7; wr32(extra_list + 8, 1);
+    extra_list[12] = 2; wr32(extra_list + 13, 202);
+    extra_list[17] = 7; wr32(extra_list + 18, 2);
+    u8 scripts[3][12] = {{0}};
+    for (int i = 0; i < 3; i++) {
+        scripts[i][2] = 5; wr32(scripts[i] + 3, 3);
+        scripts[i][7] = 7; wr32(scripts[i] + 8, (u32)(4 + i));
+    }
+
+    u8 archive[128] = {0};
+    Leaf leaves[COUNT_OF(paths)];
+    u32 next = 0;
+    fixture_leaf_data(&leaves[0], paths[0], archive, &next, main_list, sizeof(main_list), 11);
+    fixture_leaf_data(&leaves[1], paths[1], archive, &next, empty_list, sizeof(empty_list), 12);
+    fixture_leaf_data(&leaves[2], paths[2], archive, &next, extra_list, sizeof(extra_list), 13);
+    for (int i = 0; i < 3; i++)
+        fixture_leaf_data(&leaves[3 + i], paths[3 + i], archive, &next,
+                          scripts[i], sizeof(scripts[i]), (u32)(20 + i));
+
+    Pvf p = {0};
+    p.base = archive;
+    p.size = next;
+    p.leafs = leaves;
+    p.nleaf = COUNT_OF(leaves);
+    p.strings.blob = strings;
+    p.strings.off = offsets;
+    p.strings.n = COUNT_OF(offsets);
+    p.strings.blob_len = sizeof(strings);
+    build_path_index(&p);
+    build_dicts(&p, (PvfProg){0});
+    p.opened = 1;
+
+    char path101[64], path202[64];
+    pvf_item_path(&p, 101, path101, sizeof(path101));
+    pvf_item_path(&p, 202, path202, sizeof(path202));
+    int ok = p.items.n == 2 &&
+             !strcmp(pvf_item_name(&p, 101), "Main") &&
+             !strcmp(path101, "equipment/main.equ") &&
+             !strcmp(pvf_item_name(&p, 202), "Only") &&
+             !strcmp(path202, "equipment/sub/only.equ") &&
+             pvf_item_kind(&p, 101) == PK_EQUIP && pvf_item_kind(&p, 202) == PK_EQUIP;
+
+    idtab_free(&p.items);
+    idtab_free(&p.jobs);
+    idtab_free(&p.grows);
+    idtab_free(&p.cre);
+    free(p.kind);
+    free(p.stk);
+    free(p.ileaf);
+    free(p.by_path);
+    free(p.exp);
+    stab_free(&p.seals);
+    stab_free(&p.avatar_hidden);
+    return ok;
 }
 
 const char *pvf_item_path(Pvf *p, u32 id, char *out, int cap) {

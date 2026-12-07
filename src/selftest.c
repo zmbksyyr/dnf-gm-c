@@ -179,6 +179,7 @@ static void test_pvf(void) {
     ok("pvf_decrypt 真的改了内容", memcmp(buf, orig, sizeof(buf)) != 0);
     pvf_encrypt(buf, sizeof(buf), 0x12345678);
     ok("pvf_encrypt 是 decrypt 的逆变换", memcmp(buf, orig, sizeof(buf)) == 0);
+    ok("PVF 物品清单主表优先、扩展表补充且重复编号首条胜出", pvf_item_catalog_selftest());
 
     u32 curve[] = {1000, 2653, 5543, 0, 9000};
     Pvf p = {0};
