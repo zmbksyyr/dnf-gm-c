@@ -1351,42 +1351,69 @@ u32 pvf_item_at(const Pvf *p, int i, const char **name) {
 
 // ---------------- 物品路径 / 图标 / 详情（悬浮卡片用） ----------------
 // lst 是「编号 → 文件相对路径」的对照表。建索引时只留了名字没留路径，
-// 这里懒建一张平行表：第一次要用路径时把两张 lst 各扫一遍，之后 O(1)。
+// 这里懒建一张平行表：第一次要用路径时把物品目录下的 lst 全扫一遍，之后 O(1)。
+//
+// 记录格式：2 字节头 + 每条 5 字节（1 字节类型 + 4 字节值）。类型 2 是物品编号，
+// 类型 7 是字符串表下标（相对该 lst 所在目录的路径）。不再写死两个文件名：
+// 只要在 equipment/ 或 stackable/ 下的 .lst 都按同一规则处理，新增 lst 自动生效。
+static int ends_with_lst(const char *path) {
+    size_t n = strlen(path);
+    if (n < 4) return 0;
+    const char *s = path + n - 4;
+    return s[0] == '.' && (s[1] == 'l' || s[1] == 'L') &&
+           (s[2] == 's' || s[2] == 'S') && (s[3] == 't' || s[3] == 'T');
+}
+
+static void item_leafs_fill(Pvf *p, const Leaf *lf) {
+    Buf data = {0};
+    if (!pvf_read(p, lf, &data)) return;
+    if (data.n < 7) { buf_free(&data); return; }
+    // 基础目录 = lst 自身所在目录，路径条目相对于它。
+    const char *lst = lf->path;
+    size_t dirlen = 0;
+    for (const char *q = lst; *q; q++) if (*q == '/') dirlen = (size_t)(q - lst);
+    char base[MAX_PATH];
+    if (dirlen >= sizeof(base)) { buf_free(&data); return; }
+    memcpy(base, lst, dirlen);
+    base[dirlen] = 0;
+    size_t cnt = (data.n - 2) / 5;
+    u32 pending = 0;
+    int has = 0;
+    for (size_t i = 0; i < cnt; i++) {
+        u8 t = data.p[2 + i * 5];
+        u32 v = rd32(data.p + 2 + i * 5 + 1);
+        if (t == 2) { pending = v; has = 1; continue; }
+        if (t != 7 || !has) continue;
+        has = 0;
+        const char *s = stab_get(&p->strings, (int)v);
+        if (!*s) continue;
+        int ti = key_index(&p->items, pending);
+        if (ti < 0 || p->ileaf[ti] >= 0) continue;
+        char path[MAX_PATH * 2];
+        if (dirlen) snprintf(path, sizeof(path), "%s/%s", base, s);
+        else snprintf(path, sizeof(path), "%s", s);
+        for (char *q = path; *q; q++)
+            if (*q >= 'A' && *q <= 'Z') *q = (char)(*q - 'A' + 'a');
+        const Leaf *sub = pvf_find(p, path);
+        if (sub) p->ileaf[ti] = (int)(sub - p->leafs);
+    }
+    buf_free(&data);
+}
+
 static void item_leafs(Pvf *p) {
     if (p->ileaf) return;
     int n = p->items.n;
     p->ileaf = (int *)xalloc(sizeof(int) * (size_t)(n > 0 ? n : 1));
     for (int i = 0; i < n; i++) p->ileaf[i] = -1;
-    static const char *lsts[] = {"equipment/equipment.lst", "stackable/stackable.lst"};
-    for (int li = 0; li < 2; li++) {
-        const Leaf *lf = pvf_find(p, lsts[li]);
-        if (!lf) continue;
-        Buf data = {0};
-        if (!pvf_read(p, lf, &data)) continue;
-        if (data.n >= 7) {
-            size_t cnt = (data.n - 2) / 5;
-            u32 pending = 0;
-            int has = 0;
-            for (size_t i = 0; i < cnt; i++) {
-                u8 t = data.p[2 + i * 5];
-                u32 v = rd32(data.p + 2 + i * 5 + 1);
-                if (t == 2) { pending = v; has = 1; continue; }
-                if (t != 7 || !has) continue;
-                has = 0;
-                const char *s = stab_get(&p->strings, (int)v);
-                if (!*s) continue;
-                int ti = key_index(&p->items, pending);
-                if (ti < 0 || p->ileaf[ti] >= 0) continue;
-                char path[MAX_PATH * 2];
-                const char *base = li == 0 ? "equipment" : "stackable";
-                snprintf(path, sizeof(path), "%s/%s", base, s);
-                for (char *q = path; *q; q++)
-                    if (*q >= 'A' && *q <= 'Z') *q = (char)(*q - 'A' + 'a');
-                const Leaf *sub = pvf_find(p, path);
-                if (sub) p->ileaf[ti] = (int)(sub - p->leafs);
-            }
+    // 固定先后顺序：equipment 优先于 stackable，与旧行为一致。
+    static const char *roots[] = {"equipment/", "stackable/"};
+    for (size_t r = 0; r < sizeof(roots) / sizeof(roots[0]); r++) {
+        size_t rl = strlen(roots[r]);
+        for (int i = 0; i < p->nleaf; i++) {
+            const Leaf *lf = &p->leafs[i];
+            if (strncmp(lf->path, roots[r], rl) != 0 || !ends_with_lst(lf->path)) continue;
+            item_leafs_fill(p, lf);
         }
-        buf_free(&data);
     }
 }
 
